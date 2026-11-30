@@ -316,7 +316,7 @@ assert.match(exactUi.query('[data-handoff-difference]').textContent,/2,64/);
 await exactUi.click('VAZHDO');assert.equal(exactUi.step(),4);
 assert.match(exactUi.text(),/Shpjego pse/);
 await exactUi.click('SHTO / KONTROLLO SHPENZIMET');assert.equal(exactUi.step(),3);
-await exactUi.click('VAZHDO');assert.equal(exactUi.step(),4);
+await exactUi.click('VAZHDO');await wait(()=>exactUi.step()===4,'recalculated cash after expense review');
 assert.equal(exactUi.query('[data-handoff-physical-input]'),null);
 await exactUi.click('PO, VAZHDO');assert.equal(exactUi.step(),5);
 assert.equal(exactUi.button('KONFIRMO DORËZIMIN').disabled,false);
@@ -404,7 +404,7 @@ for(const carry of [0,3]) {
   assert.equal(month.field('Data e shpenzimit').value, '2026-11-21'); assert.equal(month.field('Data e shpenzimit').readOnly, true);
   assert.equal(month.field('Shuma (€)').readOnly, true); assert.equal(month.field('Për çfarë është paguar?').value, 'Buk');
   await month.click('Anulo');
-  await month.click('VAZHDO');assert.equal(month.step(),4);assert.ok(!['self','other'].includes(optionsSeen.at(-1).mealChoice));
+  await month.click('VAZHDO');await wait(()=>month.step()===4,'monthly cash preview');assert.ok(!['self','other'].includes(optionsSeen.at(-1).mealChoice));
   assert.match(month.query('[data-handoff-projected]').textContent,new RegExp(`${95-carry},00`));
   await toConfirmation(month,String(95-carry));await month.click('KONFIRMO DORËZIMIN');await wait(()=>month.query('[data-handoff-receipt]'));
   assert.match(month.query('[data-handoff-receipt]').textContent,new RegExp(`${95-carry},00`));month.close();
@@ -438,7 +438,8 @@ const staleUi=await openWizard({api:{pending:()=>null,preview:async options=>quo
 await toCount(staleUi);await toConfirmation(staleUi,'90');await staleUi.click('KONFIRMO DORËZIMIN');await wait(()=>staleUi.query('[role="alert"]'));
 assert.equal(staleUi.query('[data-handoff-receipt]'),null);assert.match(staleUi.text(),/kanë ndryshuar/);
 await staleUi.click('Rifresko llogaritjen');await wait(()=>staleUi.step()===3);await staleUi.click('VAZHDO');
-assert.equal(staleUi.step(),4);assert.equal(staleUi.query('[data-handoff-physical-input]'),null);assert.ok(staleUi.button('PO, VAZHDO'));assert.match(staleUi.query('[data-handoff-projected]').textContent,/110,00/);staleUi.close();
+await wait(()=>staleUi.step()===4,'physical count after refreshing stale amounts');
+assert.equal(staleUi.query('[data-handoff-physical-input]'),null);assert.ok(staleUi.button('PO, VAZHDO'));assert.match(staleUi.query('[data-handoff-projected]').textContent,/110,00/);staleUi.close();
 console.log('PASS pending durable request offers its exact retry, and stale review reloads authoritative amounts and forces a fresh physical count');
 
 let oldResolve;let slowCalls=0;
