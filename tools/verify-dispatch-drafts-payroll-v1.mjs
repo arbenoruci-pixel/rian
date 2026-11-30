@@ -187,6 +187,28 @@ const workers = [worker('a', 'OPERATOR'), worker('b', 'RECIPIENT B'), worker('c'
 const advance = (pin, name, amount, day) => ({ type: 'ADVANCE', status: 'ADVANCE', amount,
   created_at: `2026-09-${day}T10:00:00Z`, created_by_pin: pin, created_by_name: name,
   approved_by_pin: 'a', approved_by_name: 'OPERATOR', handed_by_pin: 'a', handed_by_name: 'OPERATOR' });
+await test('a late salary entry settles only its stated payroll month and recipient', async () => {
+  const lateSalary = { type: 'SALARY_PAYMENT', status: 'SALARY_PAID', created_at: '2026-11-02T10:00:00Z',
+    note: 'RROGA 2026-10 • entered 2026-11-02', amount: 700, created_by_pin: 'b',
+    handed_by_pin: 'a', approved_by_pin: 'a' };
+  const novemberSalary = { ...lateSalary, note: 'RROGA 2026-11', created_by_pin: 'c', amount: 340 };
+  const preview = (month, paymentRows) => buildMonthlyPayrollPreview({ workers, month, paymentRows });
+  const october = preview('2026-10', [lateSalary, novemberSalary]);
+  const november = preview('2026-11', [lateSalary, novemberSalary]);
+  assert.deepEqual(october.map(r => r.statusKind), ['ok', 'paid', 'ok']);
+  assert.deepEqual(november.map(r => r.statusKind), ['ok', 'ok', 'paid']);
+  assert.deepEqual(november.map(r => r.salaryPaidAmount), [0, 0, 340]);
+  for (const marker of [{ payroll_month: '2026-10' }, { month: '2026-10' },
+    { handoff_note: 'PAYROLL_MANUAL_FIX month=2026-10; worker_pin=b' }, { handoff_note: 'SALARY_PAID:2026-10:b' }]) {
+    const rows = [{ ...lateSalary, note: '', ...marker }];
+    assert.equal(preview('2026-10', rows)[1].paid, true);
+    assert.equal(preview('2026-11', rows)[1].paid, false);
+  }
+  const legacy = [{ ...lateSalary, note: '' }];
+  assert.equal(preview('2026-11', legacy)[1].paid, true);
+  assert.equal(preview('2026-10', legacy)[1].paid, false);
+});
+
 await test('three reported advances deduct 300/100 from recipients, never 400 from the operator', async () => {
   const rows = [advance('b', 'RECIPIENT B', 100, '10'), advance('b', 'RECIPIENT B', 200, '14'), advance('c', 'RECIPIENT C', 100, '17')];
   const before = structuredClone(rows);
