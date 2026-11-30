@@ -3078,6 +3078,15 @@ function ArkaAccountPage() {
 
   useEffect(() => {
     if (!actor?.pin) return;
+    function onArkaRefresh() {
+      void reloadAll(actor, { force: true, source: 'arka_refresh', target: 'all' });
+    }
+    window.addEventListener('arka:refresh', onArkaRefresh);
+    return () => window.removeEventListener('arka:refresh', onArkaRefresh);
+  }, [actor?.pin, actor?.role]);
+
+  useEffect(() => {
+    if (!actor?.pin) return;
     if (isWithinStartupIsolationWindow()) {
       bootLog('arka_lifecycle_startup_isolation_skip', {
         path: typeof window !== 'undefined' ? (window.location.pathname || '/arka') : '/arka',
@@ -3112,14 +3121,10 @@ function ArkaAccountPage() {
     function onPageShow(event) {
       scheduleLifecycleReload(event?.persisted ? 'pageshow' : 'pageshow_fresh');
     }
-    function onArkaRefresh() {
-      void reloadAll(actor, { force: true, source: 'arka_refresh', target: 'all' });
-    }
 
     if (typeof window !== 'undefined') {
       window.addEventListener('focus', onFocus);
       window.addEventListener('pageshow', onPageShow);
-      window.addEventListener('arka:refresh', onArkaRefresh);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', onVisibility);
@@ -3131,7 +3136,6 @@ function ArkaAccountPage() {
       if (typeof window !== 'undefined') {
         window.removeEventListener('focus', onFocus);
         window.removeEventListener('pageshow', onPageShow);
-        window.removeEventListener('arka:refresh', onArkaRefresh);
       }
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', onVisibility);
@@ -3309,9 +3313,9 @@ function ArkaAccountPage() {
     setHandoffWizard({ open: true, actorKey: handoffActorKey(currentActor) });
   }
 
-  async function handoffSaved() {
-    // The wizard has already received the committed result; refresh errors must not invite another submission.
-    try { await scheduleManagerMutationRefresh(actor); } catch {}
+  function handoffSaved() {
+    // Both the worker balance and the handoff list listen for this committed change.
+    window.dispatchEvent(new Event('arka:refresh'));
   }
 
   const currentHandoffActor = getActor();

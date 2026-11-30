@@ -20,9 +20,9 @@ const warningText = warning => {
     || (/^[A-Z0-9_]+$/.test(value) ? 'Ky regjistrim kërkon kontroll nga dispatch-i.' : value);
 };
 
-function PreviousHandoffs({ rows }) {
+function PreviousHandoffs({ rows, open }) {
   if (!rows.length) return null;
-  return <details className="whw-pending" data-handoff-previous="1">
+  return <details className="whw-pending" open={open} data-handoff-previous="1">
     <summary>{rows.length} dorëzime të mëparshme presin pranimin</summary>
     <p>Këto regjistrime vazhdojnë veçmas. Paratë dhe zbritjet e tyre mbeten te dorëzimi përkatës.</p>
     <ul>{rows.map(row => <li key={row.id}><span>Dorëzimi #{row.id}<br />{date(row.submittedAt)}</span><strong>Mbeten {money(row.outstandingAmount ?? row.amount)}</strong></li>)}</ul>
@@ -83,7 +83,7 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
   const [stateScope, setStateScope] = useState('');
   const [step, setStep] = useState(1), [preview, setPreview] = useState(null), [options, setOptions] = useState(emptyOptions), [reviewOptions, setReviewOptions] = useState(emptyOptions);
   const [loading, setLoading] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState('');
-  const [physical, setPhysical] = useState(''), [reason, setReason] = useState(''), [confirmed, setConfirmed] = useState(false);
+  const [physical, setPhysical] = useState(''), [reason, setReason] = useState('');
   const [manualCash, setManualCash] = useState(false);
   const [receipt, setReceipt] = useState(null), [pendingIntent, setPendingIntent] = useState(null);
   const [expenseForm, setExpenseForm] = useState(null), [expenseError, setExpenseError] = useState('');
@@ -109,7 +109,7 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
       // Keep the exact options that produced this hash, including a missing meal
       // choice under monthly policy. The server owns policy normalization.
       setPreview(result); setStateScope(requestedScope); setOptions(resolvedOptions); setReviewOptions(resolvedOptions);
-      setPhysical(''); setReason(''); setConfirmed(false); setManualCash(false);
+      setPhysical(''); setReason(''); setManualCash(false);
       if (nextStep) setStep(nextStep);
       return true;
     } catch (err) {
@@ -123,7 +123,7 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
   useEffect(() => {
     sequence.current++;
     setStateScope(scope); setStep(1); setPreview(null); setOptions(emptyOptions()); setReviewOptions(emptyOptions());
-    setPhysical(''); setReason(''); setConfirmed(false); setManualCash(false); setReceipt(null); setPendingIntent(null); setError(''); setExpenseForm(null); setExpenseError('');
+    setPhysical(''); setReason(''); setManualCash(false); setReceipt(null); setPendingIntent(null); setError(''); setExpenseForm(null); setExpenseError('');
     setSessionChanged(false);
     submitting.current = false; setSaving(false); setLoading(!!open);
     if (!open) return;
@@ -148,7 +148,7 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
       // Immediately hide the old account and invalidate both reads and writes.
       sequence.current++;
       setSessionChanged(true); setStateScope(''); setPreview(null); setReceipt(null); setPendingIntent(null);
-      setPhysical(''); setReason(''); setConfirmed(false); setManualCash(false); setOptions(emptyOptions()); setReviewOptions(emptyOptions());
+      setPhysical(''); setReason(''); setManualCash(false); setOptions(emptyOptions()); setReviewOptions(emptyOptions());
       setExpenseForm(null); setExpenseError(''); setError(''); setLoading(false); setSaving(false);
       submitting.current = false;
       callbacks.current.onClose?.();
@@ -173,7 +173,7 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
 
   function changeOptions(patch) {
     setOptions(previous => ({ ...previous, ...patch }));
-    setPhysical(''); setReason(''); setConfirmed(false); setManualCash(false); setError('');
+    setPhysical(''); setReason(''); setManualCash(false); setError('');
   }
 
   function close() {
@@ -218,17 +218,14 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
         const amount = Number(current.totals.projectedCash);
         const exact = (Math.round(amount * 100) / 100).toFixed(2);
         if (parseHandoffCash(exact) == null) { setError('Shuma e llogaritur nuk mund të konfirmohet. Zgjedh shumën reale ose rifresko llogaritjen.'); return; }
-        setPhysical(exact.replace('.', ',')); setReason(''); setConfirmed(false); setError(''); setStep(5);
-      } else if (validatePhysical()) { setConfirmed(false); setStep(5); }
+        setPhysical(exact.replace('.', ',')); setReason(''); setError(''); setStep(5);
+      } else if (validatePhysical()) { setStep(5); }
     }
   }
 
   async function save(retry = false) {
     if (submitting.current || sessionChanged || liveScope.current !== scope) return;
-    if (!retry && (!current || !current.canSubmit || dirty || !validatePhysical() || !confirmed)) {
-      if (!confirmed) setError('Konfirmo që i ke kontrolluar regjistrimet dhe i ke numëruar paratë.');
-      return;
-    }
+    if (!retry && (!current || !current.canSubmit || dirty || !validatePhysical())) return;
     submitting.current = true; setSaving(true); setError('');
     const requestedScope = scope;
     const request = ++sequence.current;
@@ -265,6 +262,18 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
   const progressVisible = current && !saved && !pending;
   const showNext = current && current.payments.length > 0 && !saved && !pending;
 
+  let confirmationBlock = '';
+  if (showNext && step === 5) {
+    if (dirty) confirmationBlock = 'Kthehu te hapi 3 për të rifreskuar llogaritjen.';
+    else if (!current.canSubmit) {
+      confirmationBlock = current.mealPolicy.requiresDecision
+        ? 'Kthehu te hapi 3 dhe zgjidh kush e ka paguar ushqimin.'
+        : Number(current.totals.expectedCash) <= 0
+          ? 'Pas zbritjeve nuk ka para për dorëzim. Kontrollo zbritjet me dispatch-in.'
+          : 'Kontrollo llogaritjen me dispatch-in para dorëzimit.';
+    }
+  }
+
   return <div className="whw-overlay" data-worker-handoff-wizard="1" onKeyDown={trapFocus}>
     <section ref={dialogRef} className="whw-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>
       <header className="whw-header"><div><div className="whw-kicker">Dorëzimi i parave</div><h1 id={titleId} className="whw-title">Llogaria para dorëzimit</h1><div className="whw-worker">{actor?.name || 'Llogaria ime'}{current?.businessDate ? ` · ${date(current.businessDate, false)}` : ''}</div></div><button className="whw-close" type="button" aria-label="Mbylle dorëzimin" disabled={saving} onClick={close}>×</button></header>
@@ -275,7 +284,7 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
         {saved ? <div className="whw-receipt" data-handoff-receipt="1"><div className="whw-receipt-mark" aria-hidden="true">✓</div><h2 className="whw-step-title" ref={headingRef} tabIndex={-1}>U dërgua për pranim</h2><span className="whw-receipt-reference">Dorëzimi #{saved.handoffId}</span><p className="whw-lead">Dispatch-i e sheh këtë llogaritje, shpenzimet e deklaruara dhe shumën që ke numëruar.</p><Total label="Paratë e deklaruara nga ti" value={saved.submission.physicalCash} sub="Pranimi real regjistrohet nga dispatch-i pasi t’i numërojë paratë." /><Line label="Pritet para kërkesave të shpenzimeve" value={money(saved.submission.expectedCash)} /><Line label="Llogaritja pas kërkesave të shpenzimeve" value={money(saved.submission.projectedCash)} /><Line label="Dallimi nga llogaritja" value={money(Math.abs(handoffDifference(Number(saved.submission.physicalCash), saved.submission.projectedCash) || 0))} sub={handoffDifferenceText(handoffDifference(Number(saved.submission.physicalCash), saved.submission.projectedCash))} />{saved.submission.differenceReason ? <div className="whw-note whw-section">Sqarimi: {saved.submission.differenceReason}</div> : null}{saved.submission.createdAt ? <div className="whw-card-meta whw-section">Regjistruar më {date(saved.submission.createdAt)}</div> : null}{saved.claims?.length ? <div className="whw-warning whw-section">{saved.claims.length} kërkesa shpenzimesh presin verifikimin e dispatch-it. Shuma përfundimtare e mbetur ndiqet në këtë dorëzim.</div> : null}</div> : null}
 
         {current && !saved && !pending ? <fieldset className="whw-step" disabled={busy} data-handoff-step={step} aria-label={HANDOFF_STEPS[step - 1]}>
-          {step === 1 ? <><h2 className="whw-step-title" ref={headingRef} tabIndex={-1}>Pagesat nga klientët</h2><p className="whw-lead">Kontrollo secilën pagesë të regjistruar dhe datën e saj. Këto janë pagesat e reja që po përgatit për dorëzim.</p><PreviousHandoffs rows={current.pendingHandoffs} /><Total label={`${current.payments.length} pagesa të regjistruara`} value={current.totals.grossCash} sub="Shuma para komisionit, bonuseve dhe ushqimit." />{current.payments.length ? <PaymentCards rows={current.payments} /> : <div className="whw-empty">Nuk ke pagesa të reja për dorëzim. Dorëzimet e mëparshme vazhdojnë të ndiqen te lista e pranimeve.</div>}{Number(current.totals.commission) > 0 ? <Line label="Komision transporti që e mban" value={money(current.totals.commission)} /> : null}</> : null}
+          {step === 1 ? <><h2 className="whw-step-title" ref={headingRef} tabIndex={-1}>Pagesat nga klientët</h2><p className="whw-lead">Kontrollo secilën pagesë të regjistruar dhe datën e saj. Këto janë pagesat e reja që po përgatit për dorëzim.</p><PreviousHandoffs rows={current.pendingHandoffs} open={current.payments.length === 0} /><Total label={`${current.payments.length} pagesa të regjistruara`} value={current.totals.grossCash} sub="Shuma para komisionit, bonuseve dhe ushqimit." />{current.payments.length ? <PaymentCards rows={current.payments} /> : <div className="whw-empty">Nuk ke pagesa të reja për dorëzim. Dorëzimet e mëparshme vazhdojnë të ndiqen te lista e pranimeve.</div>}{Number(current.totals.commission) > 0 ? <Line label="Komision transporti që e mban" value={money(current.totals.commission)} /> : null}</> : null}
 
           {step === 2 ? <><h2 className="whw-step-title" ref={headingRef} tabIndex={-1}>Bonusi që përfshihet këtu</h2><p className="whw-lead">Bonuset e disponueshme lexohen nga regjistrimet. Shuma për këtë dorëzim llogaritet një herë.</p><Total label="Bonus që zbritet në këtë dorëzim" value={current.totals.bonusDeduction} sub="Ky është bonusi që mbetet te ti nga këto para." amber /><div className="whw-stack">{current.bonuses.length ? current.bonuses.map(row => <article className="whw-card" key={row.bonusId} data-handoff-bonus={row.bonusId}><div className="whw-card-head"><strong>{sourceName(row.kind) === 'Transport' ? 'Kontroll transporti' : 'Bonus baze'}{row.code ? ` · #${row.code}` : ''}</strong><strong className="whw-card-amount">{money(row.remainingAmount)}</strong></div><div className="whw-card-meta">Në dispozicion për dorëzim{isReadyNumber(row.amount) ? ` · I fituar: ${money(row.amount)}` : ''}</div></article>) : <div className="whw-empty">Nuk ka bonus të disponueshëm për këtë dorëzim.</div>}</div>{Number(current.totals.bonusRemaining) > 0 ? <div className="whw-note whw-section">{money(current.totals.bonusRemaining)} bonus mbeten në dispozicion pas këtij dorëzimi.</div> : null}<div className="whw-note whw-section">Bonuset e lidhura me dorëzimet e mëparshme qëndrojnë te ato regjistrime. Këtu përfshihet vetëm pjesa e disponueshme.</div></> : null}
 
@@ -301,19 +310,19 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
             <Total label="Shuma që duhet të dorëzosh" value={current.totals.projectedCash} data-handoff-projected="1" />
             {!manualCash ? <>
               <div className="whw-note whw-section">Nëse paratë e numëruara përputhen me këtë shumë, prek PO, VAZHDO. Nuk ke nevojë ta shkruash shumën.</div>
-              <button type="button" className="whw-button whw-full whw-section" data-handoff-manual-cash="1" onClick={() => { setManualCash(true); setPhysical(''); setReason(''); setConfirmed(false); setError(''); }}>JO, KAM SHUMË TJETËR</button>
+              <button type="button" className="whw-button whw-full whw-section" data-handoff-manual-cash="1" onClick={() => { setManualCash(true); setPhysical(''); setReason(''); setError(''); }}>JO, KAM SHUMË TJETËR</button>
             </> : <>
-              <button type="button" className="whw-button whw-button-link whw-full" onClick={() => { setManualCash(false); setPhysical(''); setReason(''); setConfirmed(false); setError(''); }}>Kthehu te shuma e saktë</button>
+              <button type="button" className="whw-button whw-button-link whw-full" onClick={() => { setManualCash(false); setPhysical(''); setReason(''); setError(''); }}>Kthehu te shuma e saktë</button>
               <label className="whw-field">Sa para po dorëzon realisht? (€)<input className="whw-input whw-physical" data-handoff-physical-input="1" inputMode="decimal" autoComplete="off" placeholder="0,00" value={physical} onChange={event => {
                 // Some mobile keyboards insert both decimal separators.
                 // Only collapse adjacent separators when the decimal is unambiguous.
                 const value = event.target.value.replace(/^(\d+)[.,]{2,}(\d{0,2})$/, '$1,$2');
-                setPhysical(value); setConfirmed(false); setError('');
+                setPhysical(value); setError('');
                 if (handoffDifference(parseHandoffCash(value), current.totals.projectedCash) === 0) setReason('');
               }} /><small>Përdor pikën ose presjen për centët.</small></label>
               <div className={`${difference === 0 ? 'whw-note' : 'whw-warning'} whw-section`} data-handoff-difference="1" role="status">{handoffDifferenceText(difference)}</div>
               {difference != null && difference !== 0 ? <>
-                <label className="whw-field">Pse ka dallim?<textarea className="whw-textarea" maxLength={1000} value={reason} onChange={event => { setReason(event.target.value); setConfirmed(false); setError(''); }} placeholder="P.sh. karburant, material, ose arsye tjetër. Trego shumën dhe arsyen." /><small>Dispatch-i e sheh sqarimin dhe kontrollon diferencën. Shpenzimet e reja regjistrohen te hapi 3; mos i zbrit dy herë.</small></label>
+                <label className="whw-field">Pse ka dallim?<textarea className="whw-textarea" maxLength={1000} value={reason} onChange={event => { setReason(event.target.value); setError(''); }} placeholder="P.sh. karburant, material, ose arsye tjetër. Trego shumën dhe arsyen." /><small>Dispatch-i e sheh sqarimin dhe kontrollon diferencën. Shpenzimet e reja regjistrohen te hapi 3; mos i zbrit dy herë.</small></label>
                 <button type="button" className="whw-button whw-full whw-section" onClick={() => { setError(''); setStep(3); }}>SHTO / KONTROLLO SHPENZIMET</button>
               </> : null}
             </>}
@@ -321,12 +330,18 @@ export default function HandoffWizard({ open, actor, onClose, onSaved, api = wor
             {current.expenses.length ? <details className="whw-details"><summary>Kontrollo kërkesat e shpenzimeve</summary><ExpenseCards rows={current.expenses} /></details> : null}
           </> : null}
 
-          {step === 5 ? <><h2 className="whw-step-title" ref={headingRef} tabIndex={-1}>Kontrolli i fundit</h2><p className="whw-lead">Kjo llogaritje dhe deklarata jote ruhen bashkë me dorëzimin. Nëse ke provuar më parë, kontrollo dorëzimet e regjistruara para se të konfirmosh përsëri.</p><Line label="Paratë që po deklaron" value={money(parsedCash)} emphasis /><label className="whw-checkbox"><input type="checkbox" checked={confirmed} onChange={event => { setConfirmed(event.target.checked); setError(''); }} /><span>I kontrollova pagesat dhe zbritjet. I numërova paratë dhe po deklaroj <strong>{money(parsedCash)}</strong> për dispatch-in.</span></label><Breakdown preview={current} physical={parsedCash} reason={reason.trim()} /><details className="whw-details"><summary>Pagesat e përfshira ({current.payments.length})</summary><PaymentCards rows={current.payments} /></details>{current.expenses.length ? <details className="whw-details"><summary>Shpenzimet për verifikim ({current.expenses.length})</summary><ExpenseCards rows={current.expenses} /></details> : null}<div className="whw-note whw-section">Dispatch-i regjistron shumën që pranon fizikisht dhe verifikon shpenzimet. Çdo pjesë e mbetur ndiqet në këtë dorëzim.</div></> : null}
-          {current.warnings?.length ? <div className="whw-stack whw-section">{current.warnings.map((warning,index) => <div className="whw-warning" key={index}>{warningText(warning)}</div>)}</div> : null}{!current.canSubmit && step >= 4 ? <div className="whw-warning whw-section">Kjo llogaritje kërkon korrigjim para dorëzimit. Kontrollo zgjedhjet e ushqimit dhe shpenzimet.</div> : null}
+          {step === 5 ? <><h2 className="whw-step-title" ref={headingRef} tabIndex={-1}>Kontrolli i fundit</h2><p className="whw-lead">Kontrollo shumën dhe pagesat para se ta dërgosh dorëzimin te dispatch-i.</p><Breakdown preview={current} physical={parsedCash} reason={reason.trim()} /><details className="whw-details"><summary>Pagesat e përfshira ({current.payments.length})</summary><PaymentCards rows={current.payments} /></details>{current.expenses.length ? <details className="whw-details"><summary>Shpenzimet për verifikim ({current.expenses.length})</summary><ExpenseCards rows={current.expenses} /></details> : null}<div className="whw-note whw-section">Dispatch-i regjistron shumën që pranon fizikisht dhe verifikon shpenzimet. Çdo pjesë e mbetur ndiqet në këtë dorëzim.</div></> : null}
+          {current.warnings?.length ? <div className="whw-stack whw-section">{current.warnings.map((warning,index) => <div className="whw-warning" key={index}>{warningText(warning)}</div>)}</div> : null}{!current.canSubmit && step === 4 ? <div className="whw-warning whw-section">Kjo llogaritje kërkon korrigjim para dorëzimit. Kontrollo zgjedhjet e ushqimit dhe shpenzimet.</div> : null}
         </fieldset> : null}
       </div>
       {visible && error ? <div className="whw-error whw-action-error" role="alert">{error}{!pending && !saved && !loading ? <div><button type="button" className="whw-button whw-button-link" onClick={() => loadPreview(options, current ? 3 : 1)}>Rifresko llogaritjen</button></div> : null}</div> : null}
-      {saved ? <footer className="whw-footer whw-footer-single"><button className="whw-button whw-button-primary" type="button" onClick={close}>MBYLLE</button></footer> : pending ? <footer className="whw-footer whw-footer-single"><button className="whw-button whw-button-primary" type="button" disabled={saving} onClick={() => save(true)}>{saving ? 'DUKE KONTROLLUAR…' : 'RIPROVO DORËZIMIN'}</button></footer> : showNext ? <footer className="whw-footer"><button className="whw-button" type="button" disabled={busy} onClick={() => { if (step === 1) close(); else { setError(''); setStep(step - 1); } }}>{step === 1 ? 'MBYLLE' : 'KTHEHU'}</button><button className="whw-button whw-button-primary" type="button" disabled={busy || (step === 5 && (!confirmed || !current.canSubmit || dirty))} onClick={step === 5 ? () => save(false) : next}>{saving ? 'DUKE DËRGUAR…' : loading ? 'DUKE KONTROLLUAR…' : step === 5 ? 'KONFIRMO DORËZIMIN' : step === 4 && !manualCash ? 'PO, VAZHDO' : 'VAZHDO'}</button></footer> : !loading ? <footer className="whw-footer whw-footer-single"><button className="whw-button" type="button" onClick={close}>MBYLLE</button></footer> : null}
+      {saved ? <footer className="whw-footer whw-footer-single"><button className="whw-button whw-button-primary" type="button" onClick={close}>MBYLLE</button></footer> : pending ? <footer className="whw-footer whw-footer-single"><button className="whw-button whw-button-primary" type="button" disabled={saving} onClick={() => save(true)}>{saving ? 'DUKE KONTROLLUAR…' : 'RIPROVO DORËZIMIN'}</button></footer> : showNext ? <footer className="whw-footer">
+        {step === 5 ? <div id={`${titleId}-declaration`} className={`whw-declaration${confirmationBlock ? ' whw-warning' : ''}`}>
+          {confirmationBlock || <>Me konfirmim deklaron <strong>{money(parsedCash)}</strong> për dispatch-in.</>}
+        </div> : null}
+        <button className="whw-button" type="button" disabled={busy} onClick={() => { if (step === 1) close(); else { setError(''); setStep(step - 1); } }}>{step === 1 ? 'MBYLLE' : 'KTHEHU'}</button>
+        <button className="whw-button whw-button-primary" type="button" disabled={busy || !!confirmationBlock} aria-describedby={step === 5 ? `${titleId}-declaration` : undefined} onClick={step === 5 ? () => save(false) : next}>{saving ? 'DUKE DËRGUAR…' : loading ? 'DUKE KONTROLLUAR…' : step === 5 ? 'KONFIRMO DORËZIMIN' : step === 4 && !manualCash ? 'PO, VAZHDO' : 'VAZHDO'}</button>
+      </footer> : !loading ? <footer className="whw-footer whw-footer-single"><button className="whw-button" type="button" onClick={close}>MBYLLE</button></footer> : null}
     </section>
   </div>;
 }

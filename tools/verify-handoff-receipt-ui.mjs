@@ -12,7 +12,7 @@ const dom=new JSDOM('<div id="root"></div>',{url:'https://fixture.test/arka/dito
 const w=dom.window; w.actor=manager; w.summaries=[]; w.changes=[]; w.requests=[]; w.scrollCount=0;
 w.HTMLElement.prototype.scrollIntoView=()=>w.scrollCount++;
 const handoff={id:11,worker_id:workerId,worker_pin:'8001',worker_name:'Fixture Worker',amount:100,status:'PENDING_DISPATCH_APPROVAL',submitted_at:'2026-11-21T10:00:00Z',receipt_tracking:false,receipt_received_amount:0,receipt_resolved_amount:0,receipt_outstanding_amount:null,can_receive:true,has_bonus_allocations:true,pay_ready_bonus_enabled:false};
-const own={id:22,worker_id:manager.id,worker_pin:manager.pin,worker_name:manager.name,amount:40,status:'PENDING_DISPATCH_APPROVAL',submitted_at:'2026-11-21T10:00:00Z',receipt_tracking:false,can_receive:false};
+const own={id:22,worker_id:manager.id,worker_pin:manager.pin,worker_name:manager.name,amount:40,status:'PENDING_DISPATCH_APPROVAL',submitted_at:'2026-11-21T10:00:00Z',receipt_tracking:false,receipt_received_amount:0,receipt_resolved_amount:0,can_receive:true};
 const state={handoffs:[handoff,own],events:[]};
 const replies=new Map(); let physicalCash=0,loseReply=true;
 const remaining=h=>h.receipt_tracking?h.receipt_outstanding_amount:h.amount;
@@ -23,6 +23,8 @@ w.fetch=async(url,options)=>{
   if(body.action==='list')return {ok:true,status:200,json:async()=>report()};
   assert.ok(['receive','resolve'].includes(body.action));
   if(replies.has(body.requestKey))return {ok:true,status:200,json:async()=>({...structuredClone(replies.get(body.requestKey)),replayed:true})};
+  const handoff=state.handoffs.find(row=>row.id===body.handoffId);
+  assert.ok(handoff);
   assert.equal(body.expectedOutstanding,remaining(handoff));assert.equal('actorId' in body,false);
   const e={id:state.events.length+1,handoff_id:handoff.id,event_kind:body.action==='receive'?'RECEIPT':'RESOLUTION',amount:body.amount,note:body.note,actor_name:manager.name,created_at:new Date().toISOString(),outstanding_before:remaining(handoff),outstanding_after:remaining(handoff)-body.amount};
   state.events.push(e);handoff.receipt_tracking=true;handoff.receipt_outstanding_amount=e.outstanding_after;
@@ -63,8 +65,8 @@ assert.match(query('#handoff-receipt-11').textContent,/Bonus Baze · Kontroll Tr
 console.log('PASS explicit partial amount, stable summary callback, focused handoff, historical bonus detail and lost-response retry with one cash credit');
 
 await click('Shfaq të gjitha');
-assert.ok(query('#handoff-receipt-22'));assert.equal(query('#handoff-receipt-22').querySelector('button'),null);
-assert.match(query('#handoff-receipt-22').textContent,/person tjetër i autorizuar/);
+assert.equal(query('#handoff-receipt-22').querySelector('button').textContent,'Prano paratë');
+assert.doesNotMatch(query('#handoff-receipt-22').textContent,/person tjetër i autorizuar/);
 handoff.receipt_received_amount+=5;handoff.receipt_outstanding_amount-=5;physicalCash+=5;
 w.dispatchEvent(new w.Event('focus'));
 await wait(()=>JSON.parse(query('#summary').textContent).receivedToday===75);
@@ -80,7 +82,19 @@ await click('Sqaro 25,00 € pa cash');
 await wait(()=>!query('[role="dialog"]'));
 assert.equal(physicalCash,75);assert.equal(handoff.receipt_resolved_amount,25);assert.equal(handoff.status,'ACCEPTED');
 assert.match(text(),/Sqaruar pa hyrje cash/);
-console.log('PASS another dispatch refreshes remaining cash; own handoff cannot self-approve; noncash correction requires explicit confirmation and never increases cash');
+console.log('PASS another dispatch refreshes remaining cash; noncash correction requires explicit confirmation and never increases cash');
+
+await click('Prano paratë');
+input('[role="dialog"] input[inputmode="decimal"]','15');input('[role="dialog"] textarea','Fixture partial self-receipt');
+await click('Prano 15,00 €');
+await wait(()=>!query('[role="dialog"]'));
+const ownCard=query('#handoff-receipt-22');
+assert.equal(own.receipt_outstanding_amount,25);
+assert.equal(physicalCash,90);
+assert.equal(ownCard.querySelector('button').textContent,'Prano paratë');
+assert.doesNotMatch(ownCard.textContent,/person tjetër i autorizuar|Sqaro diferencën/);
+assert.equal(state.events.at(-1).handoff_id,own.id);
+console.log('PASS dispatch accepts its own cash from the same receipt dialog and sees the remaining amount');
 
 w.actor={id:'20000000-0000-4000-8000-000000000099',role:'PUNTOR'};
 w.dispatchEvent(new w.Event('tepiha:session-changed'));

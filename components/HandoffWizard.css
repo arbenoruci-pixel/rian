@@ -21,3 +21,4 @@
 /* Keep the required input, error and actions reachable on small phones. */
 .whw-body{flex:1 1 auto;min-height:0;scroll-padding-bottom:18px}.whw-action-error{flex-shrink:0;margin:0 12px 8px;max-height:24dvh;overflow:auto}.whw-field,.whw-checkbox{scroll-margin-block:12px}
 @media(max-height:550px){.whw-header{padding-block:8px}.whw-progress{padding-block:6px}.whw-footer{padding-block:7px}.whw-footer .whw-button{min-height:44px}.whw-action-error{max-height:19dvh}}
+.whw-declaration{grid-column:1 / -1;font-size:14px;line-height:1.4;color:#d4e3f5}.whw-declaration strong{color:#e7fff5}

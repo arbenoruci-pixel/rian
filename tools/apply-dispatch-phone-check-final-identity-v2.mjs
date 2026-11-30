@@ -26,8 +26,12 @@ function appendTag(value) {
   const withMealBreakdown = withDecember.includes(mealBreakdownRelease) ? withDecember : `${withDecember}-${mealBreakdownRelease}`;
   const workerHandoffRelease = 'worker-handoff-wizard-v1';
   const withWorkerHandoff = withMealBreakdown.includes(workerHandoffRelease) ? withMealBreakdown : `${withMealBreakdown}-${workerHandoffRelease}`;
-  const receiptStorageRelease = 'handoff-receipt-durable-storage-v1';
-  return withWorkerHandoff.includes(receiptStorageRelease) ? withWorkerHandoff : `${withWorkerHandoff}-${receiptStorageRelease}`;
+  // Earlier installers reconstruct the 2.0.131 identity on each clean build.
+  let identity = withWorkerHandoff.replace(/^2\.0\.(131|132)-/, '2.0.133-');
+  for (const release of ['handoff-receipt-durable-storage-v1', 'handoff-server-recovery-v1', 'handoff-exact-cash-v1', 'dispatch-self-receipt-v1']) {
+    if (!identity.includes(release)) identity += `-${release}`;
+  }
+  return identity;
 }
 
 const packagePath = 'package.json';

@@ -250,7 +250,6 @@ async function toConfirmation(ui,value,reason='') {
   await ui.input(ui.query('[data-handoff-physical-input]'),value);
   if(reason) await ui.input(ui.field('Pse ka dallim?'),reason);
   await ui.click('VAZHDO');assert.equal(ui.step(),5);
-  ui.query('input[type="checkbox"]').click();await new Promise(resolve=>setTimeout(resolve,10));
 }
 
 const previews=[],submits=[],saved=[];let resolveSubmit;
@@ -284,9 +283,9 @@ assert.equal(full.query('[data-handoff-physical-input]').value,'');
 await full.click('VAZHDO');assert.equal(full.step(),4);assert.match(full.text(),/Numëro paratë dhe shkruaje/);
 await full.input(full.query('[data-handoff-physical-input]'),'25');await full.click('VAZHDO');assert.equal(full.step(),4);assert.match(full.text(),/Shpjego pse/);
 await full.input(full.field('Pse ka dallim?'),'Only 25 physically counted; investigate expenses');await full.click('VAZHDO');
-assert.equal(full.step(),5);assert.equal(full.button('KONFIRMO DORËZIMIN').disabled,true);
+assert.equal(full.step(),5);assert.equal(full.button('KONFIRMO DORËZIMIN').disabled,false);
+assert.match(full.query('footer .whw-declaration').textContent,/25,00/);
 assert.match(full.query('[data-handoff-difference]').textContent,/50,00/);
-full.query('input[type="checkbox"]').click();await new Promise(resolve=>setTimeout(resolve,10));
 const confirm=full.button('KONFIRMO DORËZIMIN');confirm.click();confirm.click();await wait(()=>submits.length===1);
 assert.equal(full.query('[data-handoff-receipt]'),null);
 assert.equal(submits[0].payload.physicalCash,25);assert.equal(submits[0].options.retry,false);
@@ -305,7 +304,7 @@ await toCount(exactUi);
 assert.match(exactUi.query('[data-handoff-projected]').textContent,/782,64/);
 assert.equal(exactUi.query('[data-handoff-physical-input]'),null);
 await exactUi.click('PO, VAZHDO');assert.equal(exactUi.step(),5);
-assert.equal(exactUi.button('KONFIRMO DORËZIMIN').disabled,true);
+assert.equal(exactUi.button('KONFIRMO DORËZIMIN').disabled,false);
 assert.equal(exactPayloads.length,0);
 await exactUi.click('KTHEHU');assert.equal(exactUi.step(),4);
 await exactUi.click('JO, KAM SHUMË TJETËR');
@@ -320,12 +319,50 @@ await exactUi.click('SHTO / KONTROLLO SHPENZIMET');assert.equal(exactUi.step(),3
 await exactUi.click('VAZHDO');assert.equal(exactUi.step(),4);
 assert.equal(exactUi.query('[data-handoff-physical-input]'),null);
 await exactUi.click('PO, VAZHDO');assert.equal(exactUi.step(),5);
-assert.equal(exactUi.button('KONFIRMO DORËZIMIN').disabled,true);
-exactUi.query('input[type="checkbox"]').click();await wait(()=>!exactUi.button('KONFIRMO DORËZIMIN').disabled);
+assert.equal(exactUi.button('KONFIRMO DORËZIMIN').disabled,false);
+assert.match(exactUi.query('footer .whw-declaration').textContent,/782,64/);
 await exactUi.click('KONFIRMO DORËZIMIN');await wait(()=>exactUi.query('[data-handoff-receipt]'));
 assert.equal(exactPayloads.length,1);assert.equal(exactPayloads[0].physicalCash,782.64);assert.equal(exactPayloads[0].differenceReason,'');
 exactUi.close();
 console.log('PASS exact counted cash confirmation, accidental mixed decimal separators, mismatch reason, expense return and final explicit review');
+
+// A long payment list used to hide the second required confirmation from the footer.
+const batchSettings = { gross:371.16, bonus:0, covered:true };
+const batchRows = Array.from({ length:19 }, (_,index) => ({
+  id:index+1, code:String(700+index), amount:index===18?11.16:20,
+}));
+let batchReceipt;
+const batch = await openWizard({api:{
+  pending:() => null,
+  preview:async options => {
+    const preview = quote(options, { ...batchSettings, empty:!!batchReceipt });
+    return { ...preview, payments:batchReceipt ? [] : batchRows, pendingHandoffs:batchReceipt
+      ? [{ id:batchReceipt.handoffId, amount:371.16, submittedAt:'2026-11-29T10:00:00Z' }] : [] };
+  },
+  submit:async payload => {
+    assert.equal(batchReceipt, undefined);
+    assert.equal(payload.physicalCash, 371.16);
+    batchReceipt = reply(payload, batchSettings);
+    return batchReceipt;
+  },
+}});
+await toCount(batch);
+await batch.click('PO, VAZHDO');
+assert.equal(batch.w.document.querySelectorAll('[data-handoff-payment]').length, 19);
+assert.match(batch.query('footer .whw-declaration').textContent, /371,16/);
+await batch.click('KONFIRMO DORËZIMIN');
+await wait(() => batch.query('[data-handoff-receipt]'));
+assert.match(batch.query('[data-handoff-receipt]').textContent, /Dorëzimi #42/);
+batch.w.__render({ ...batch.w.__props, open:false });
+await wait(() => !batch.query('[role="dialog"]'));
+batch.w.__render({ ...batch.w.__props, open:true });
+await wait(() => batch.query('[data-handoff-previous]'));
+assert.equal(batch.query('[data-handoff-previous]').open, true);
+assert.match(batch.query('[data-handoff-previous]').textContent, /Dorëzimi #42/);
+assert.equal(batch.query('[data-handoff-payment]'), null);
+assert.equal(batch.button('VAZHDO'), undefined);
+batch.close();
+console.log('PASS worker confirms a 19-payment batch in the footer and sees only its pending receipt on reopening');
 
 for (const includesOwnMeal of [true, false]) {
   const optionsSeen = [];
@@ -386,6 +423,7 @@ let blockedSubmits=0;
 const blocked=await openWizard({api:{pending:()=>null,preview:async options=>quote(options,{gross:3,bonus:0,carry:3,covered:true}),submit:async()=>{blockedSubmits++;}}});
 await toCount(blocked);assert.match(blocked.query('[data-handoff-projected]').textContent,/0,00/);
 await toConfirmation(blocked,'0');assert.equal(blocked.button('KONFIRMO DORËZIMIN').disabled,true);
+assert.match(blocked.query('footer .whw-declaration').textContent,/nuk ka para për dorëzim/);
 blocked.button('KONFIRMO DORËZIMIN').click();assert.equal(blockedSubmits,0);blocked.close();
 console.log('PASS a fully consumed cash balance cannot create a new handover even after an explicit zero count');
 

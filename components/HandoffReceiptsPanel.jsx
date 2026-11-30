@@ -122,9 +122,9 @@ export default function HandoffReceiptsPanel({ actor, targetPin, onChange, onSum
       </dl>
       {values.outstanding > 0 && visible.manager && row.can_receive === true && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <button type="button" style={{ ...button, background: '#166534' }} onClick={() => edit(row, 'receive')}>Prano paratë</button>
-        {values.tracked && <button type="button" style={button} onClick={() => edit(row, 'resolve')}>Sqaro diferencën</button>}
+        {values.tracked && row.worker_id !== actorId && <button type="button" style={button} onClick={() => edit(row, 'resolve')}>Sqaro diferencën</button>}
       </div>}
-      {values.outstanding > 0 && visible.manager && row.worker_id === actorId && <p style={{ color: '#cbd5e1', fontSize: 13, margin: 0 }}>Dorëzimin tënd e pranon një person tjetër i autorizuar.</p>}
+      {values.outstanding > 0 && visible.manager && !row.can_receive && row.worker_id === actorId && <p style={{ color: '#cbd5e1', fontSize: 13, margin: 0 }}>Dorëzimin tënd e pranon një person tjetër i autorizuar.</p>}
       {row.has_worker_submission && <WorkerHandoffSubmission actor={actor} handoffId={row.id} receiptVersion={`${values.received}:${values.resolved}:${values.tracked}`} onChange={async () => { await refresh(); try { await callbacks.current.onChange?.(); } catch {} }} />}
       {showBonus && <details onToggle={event => { const open = event.currentTarget.open; setBonusOpen(previous => ({ ...previous, [row.id]:open })); }}><summary style={{ cursor:'pointer',padding:'10px 0',fontSize:14 }}>Bonuset e mbajtura · Baza / Transporti</summary>{bonusOpen[row.id] && <WorkerBonusHandoffSummary actor={actor} targetPin={row.worker_pin} handoffId={row.id} submittedAt={row.submitted_at} receiptTracking={values.tracked} />}</details>}
       {row.worker_pin && <Link href={`/arka/puntor/${encodeURIComponent(row.worker_pin)}`} style={{ color:'#93c5fd',fontSize:14,padding:'8px 0' }}>Hap llogarinë e punëtorit →</Link>}

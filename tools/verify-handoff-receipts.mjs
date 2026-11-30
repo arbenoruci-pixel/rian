@@ -67,6 +67,10 @@ assert.equal(await one('select count(*)::int v from private.handoff_receipts_v1_
 assert.match(await one("select definition v from private.handoff_receipts_v1_previous_functions where signature='get_worker_finance_snapshot_v1(text,text,date)'"),/meal_policy_amount_v1/);
 pass('migration handles live mixed CRLF/LF and LF-only payroll after the meal policy, reapplies safely, preserves backups and compiles against current cash, ledger, payment, deferred acceptance and bonus guards');
 
+const selfReceiptMigration = fs.readFileSync('supabase/migrations/20261130010000_dispatch_own_cash_receipt.sql', 'utf8');
+await db.exec(selfReceiptMigration);
+await db.exec(selfReceiptMigration);
+
 const manager = randomUUID(), worker = randomUUID(), secondManager = randomUUID();
 for (const [id, pin, name, role] of [[manager,'9001','Fixture Manager','DISPATCH'],[secondManager,'9002','Second Manager','ADMIN'],[worker,'8001','Fixture Worker','PUNTOR']]) {
   await db.query('insert into users(id,pin,name,role,is_active,pay_ready_bonus_enabled)values($1,$2,$3,$4,true,true)', [id,pin,name,role]);
@@ -123,9 +127,9 @@ await assert.rejects(receipt(h,10,100),/STATE_CHANGED/);
 await assert.rejects(receipt(h,10,30,{note:''}),/REASON_REQUIRED/);
 await assert.rejects(receipt(h,10,30,{actor:worker}),/FORBIDDEN/);
 const own = await seedHandoff(40,'9001');
-await assert.rejects(receipt(own,40,40),/SELF_APPROVAL/);
+await assert.rejects(receipt(own,40,40,{kind:'RESOLUTION'}),/SELF_APPROVAL/);
 assert.equal(await balance(),95);
-pass('retries are idempotent; changed requests, invalid/over receipts, stale balances, missing reasons, workers and self-approval fail atomically');
+pass('retries are idempotent; changed requests, invalid/over receipts, stale balances, missing reasons, workers and noncash self-resolutions fail atomically');
 
 await assert.rejects(legacyAccept(h),/USE_ACTUAL_RECEIPT|EXPECTATION_IMMUTABLE/);
 await assert.rejects(db.query("update cash_handoffs set status='REJECTED' where id=$1",[h.id]),/USE_ACTUAL_RECEIPT/);
@@ -216,7 +220,7 @@ pass('lost daily-close response replays its exact saved result after a discrepan
 
 const report = await one('select read_cash_handoff_receipts_v1($1,null) v',[manager]);
 assert.equal(report.summary.outstandingTotal,55); assert.equal(report.summary.receivedToday,240);
-assert.equal(report.handoffs.find(x=>Number(x.id)===own.id).can_receive,false);
+assert.equal(report.handoffs.find(x=>Number(x.id)===own.id).can_receive,true);
 assert.equal(report.handoffs.find(x=>Number(x.id)===awaiting.id).worker_id,worker);
 assert.deepEqual(report.handoffs.find(x=>Number(x.id)===awaiting.id).pending_payment_ids,[awaiting.paymentId]);
 assert.equal((await one('select read_cash_handoff_receipts_v1($1,null) v',[worker])).handoffs.every(x=>x.worker_pin==='8001'),true);
@@ -305,7 +309,22 @@ assert.ok(listApi.data.events.every(e=>!('payload_hash' in e)&&!('request_key' i
 const apiBudget=await balance();
 const dryApi=await api({action:'daily-check',date:businessDay,countedCash:apiBudget,expectedBudget:apiBudget,reason:'NO_DISCREPANCY',note:'',requestKey:randomUUID()});
 assert.equal(dryApi.status,200,JSON.stringify(dryApi.data));assert.deepEqual(dryApi.data.selected_handoff_ids,[]);
+const ownRequest={action:'receive',handoffId:own.id,amount:15,expectedOutstanding:40,note:'Synthetic partial receipt',requestKey:randomUUID()};
+assert.equal(listApi.data.handoffs.find(row=>row.id===own.id).can_receive,true);
+const ownPartial=await api(ownRequest);
+assert.equal(ownPartial.status,200,JSON.stringify(ownPartial.data));
+assert.equal(ownPartial.data.handoff.outstanding,25);
+assert.equal((await api(ownRequest)).data.replayed,true);
+const ownResolution=await api({...ownRequest,action:'resolve',amount:25,expectedOutstanding:25,confirmNoCash:true,requestKey:randomUUID()});
+assert.equal(ownResolution.data.error,'HANDOFF_RECEIPT_SELF_APPROVAL');
+const fullRequest={...ownRequest,amount:25,expectedOutstanding:25,requestKey:randomUUID()};
+assert.equal((await api(fullRequest)).data.handoff.status,'ACCEPTED');
+assert.equal((await api(fullRequest)).data.replayed,true);
+assert.equal(await balance(),apiBudget+40);
 await db.exec('reset role');
+assert.equal(await one('select count(*)::int v from cash_handoff_receipt_events where handoff_id=$1 and actor_id=$2 and worker_id=$2 and ledger_entry_id is not null',[own.id,manager]),2);
+assert.equal(await one('select status v from arka_pending_payments where id=$1',[own.paymentId]),'ACCEPTED_BY_DISPATCH');
+pass('dispatch receives its own existing handoff in two installments with the same actor audited and one cash credit per installment');
 pass('approved-cookie API enforces active identity, same origin, role/scope, exact request fields, cents, noncash confirmation, stable retry and cash-only day check');
 await db.close();
 console.log('PASS all actual handoff receipt checks');
