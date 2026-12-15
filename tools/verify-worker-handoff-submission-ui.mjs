@@ -96,9 +96,9 @@ const baseClaim = { id:71, description:'Buk\nARKA_EXPENSE_REQUEST_V1 type=BUSINE
 function record(claims = [baseClaim]) {
   return { ok:true, canDecide:true, submission:{ id:1, handoffId:42, expectedCash:87, projectedCash:78, physicalCash:25, differenceAmount:-53, differenceReason:'Only 25 physically counted. Expense evidence remains under review.', snapshot:{ totals:{ grossCash:100, commission:0, bonusDeduction:10, bonusRemaining:0, mealDeduction:3, claimedCollectionExpenses:9 }, payments:[{ id:11, code:'C1001', clientName:'Fixture Client', amount:100, collectedAt:'2026-11-21T10:00:00Z' }], bonuses:[{ bonusId:21, paymentId:31, kind:'BASE', amount:6, remainingAmount:6 }, { bonusId:22, paymentId:32, kind:'TRANSPORT', amount:4, remainingAmount:4 }] } }, claims:clone(claims) };
 }
-async function mount({ api, onChange = () => {} }) {
+async function mount({ api, onChange = () => {}, ...props }) {
   const fixture = browser(), w = fixture.w;
-  w.__props = { actor:clone(actor), handoffId:42, api, onChange };
+  w.__props = { actor:clone(actor), handoffId:42, api, onChange, ...props };
   w.eval(uiBundle);
   await wait(() => w.document.querySelector('details'));
   const query = selector => w.document.querySelector(selector);
@@ -252,3 +252,20 @@ assert.doesNotMatch(session.text(), /Only 25|Fixture Client|Buk ·/);
 assert.equal(lateReads, 1);
 session.close();
 console.log('PASS session change closes dispatch evidence and discards a late read from the previous account');
+
+// Regression: a full registered receipt conflicts with a collection-funded expense.
+let blockedWrites = 0;
+const linkedClaim = { ...baseClaim, paymentId:5269, description:'Naftë', amount:25, deductionAmount:25, mealAlreadyDeducted:0, requiresActualReceipt:false };
+const conflict = await mount({ defaultOpen:true, focusPaymentId:5269, api:{
+  pendingExpense:() => null,
+  read:async () => ({ ...record([linkedClaim, {...baseClaim,id:72,paymentId:5270}]), receipt:{status:'ACCEPTED',tracked:true,received:151.58,outstanding:0} }),
+  decideExpense:async () => { blockedWrites++; }
+} });
+await wait(() => conflict.text().includes('Nuk mund të aprovohet'));
+assert.equal(conflict.button('Aprovo shpenzimin').disabled,true);
+assert.equal(conflict.button('Refuzo kërkesën').disabled,false);
+assert.equal(conflict.w.document.querySelectorAll('article').length,1);
+assert.match(conflict.text(),/151,58/);
+assert.equal(blockedWrites,0);
+conflict.close();
+console.log('PASS linked expense opens directly, filters by the exact payment, and prevents a second deduction after a full receipt');

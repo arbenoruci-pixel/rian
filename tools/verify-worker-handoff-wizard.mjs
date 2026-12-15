@@ -402,8 +402,8 @@ const {createWorkerHandoffHandler}=await import('../api/worker-handoff.js');
 const apiWorker=await worker();await payment(apiWorker,30);
 for(const [device,actor,approved] of [['manager',manager,true],['worker',apiWorker,true],['unapproved',apiWorker,false]]) await db.query('insert into tepiha_user_devices values($1,$2,$3)',['fixture-'+device,actor.id,approved]);
 function identityQuery(table) {
-  assert.ok(['users','tepiha_user_devices'].includes(table));let fields='*';const filters=[];
-  const q={select(value){assert.match(value,/^[a-z_,*]+$/);fields=value;return q;},eq(field,value){assert.match(field,/^[a-z_]+$/);filters.push([field,value]);return q;},maybeSingle(){return q;},then(resolve,reject){return db.query('select '+fields+' from '+table+' where '+filters.map(([field],i)=>field+'=$'+(i+1)).join(' and '),filters.map(([,value])=>value)).then(result=>resolve({data:result.rows[0]||null,error:null}),reject);}};return q;
+  assert.ok(['users','tepiha_user_devices','worker_handoff_expense_claims','cash_handoffs'].includes(table));let fields='*';const filters=[];
+  const q={select(value){assert.match(value,/^[a-z_,*]+$/);fields=value;return q;},eq(field,value){assert.match(field,/^[a-z_]+$/);filters.push([field,value]);return q;},maybeSingle(){return q;},single(){return q;},then(resolve,reject){return db.query('select '+fields+' from '+table+' where '+filters.map(([field],i)=>field+'=$'+(i+1)).join(' and '),filters.map(([,value])=>value)).then(result=>resolve({data:result.rows[0]||null,error:null}),reject);}};return q;
 }
 const rpcFields={preview_worker_handoff_v1:['p_actor_id','p_options'],submit_worker_handoff_v1:['p_actor_id','p_snapshot_hash','p_request_key','p_options','p_physical_cash','p_difference_reason'],read_worker_handoff_submission_v1:['p_actor_id','p_handoff_id'],decide_worker_handoff_expense_v1:['p_actor_id','p_claim_id','p_approve','p_note','p_request_key'],reimburse_worker_handoff_expense_v1:['p_actor_id','p_claim_id','p_amount','p_note','p_request_key']};
 const connection={from:identityQuery,async rpc(name,args){const fields=rpcFields[name];assert.ok(fields);assert.deepEqual(Object.keys(args).sort(),[...fields].sort());try{return {data:await one('select '+name+'('+fields.map((_,i)=>'$'+(i+1)).join(',')+') value',fields.map(field=>['p_options'].includes(field)?JSON.stringify(args[field]):args[field])),error:null};}catch(error){return {data:null,error:{message:error.message}};}}};
@@ -427,6 +427,15 @@ assert.equal((await api({action:'decide-expense',claimId:expenseClaim.id,approve
 const payBody={action:'reimburse-expense',claimId:managerPersonalSubmit.claims[0].id,amount:12,note:'Manager counted and paid exact reimbursement',requestKey:randomUUID(),confirmPaid:true};
 assert.equal((await api(payBody)).status,403);
 const managerHttp={headers:{cookie:'tepiha_device_id=fixture-manager'}};
+assert.equal((await api({action:'lookup-expense',paymentId:approvedExpense})).status,403);
+const linkedLookup=await api({action:'lookup-expense',paymentId:approvedExpense,expectedActorId:manager.id},managerHttp);
+assert.equal(linkedLookup.status,200);
+assert.equal(Number(linkedLookup.data.handoffId),Number(submittedFunding.handoffId));
+const standaloneLookup=await api({action:'lookup-expense',paymentId:unrelatedExpense,expectedActorId:manager.id},managerHttp);
+assert.equal(standaloneLookup.status,200);assert.equal(standaloneLookup.data.handoffId,null);
+const reviewed=await api({action:'read',handoffId:submittedFunding.handoffId,expectedActorId:manager.id},managerHttp);
+assert.equal(reviewed.status,200);assert.equal(reviewed.data.receipt.tracked,true);assert.equal(reviewed.data.receipt.outstanding,0);
+assert.equal(reviewed.data.receipt.received,75);
 assert.equal((await api({...payBody,expectedActorId:manager.id,confirmPaid:false},managerHttp)).status,400);
 const apiBeforeReimbursement=await financialState();
 const paidViaApi=await api({...payBody,expectedActorId:manager.id},managerHttp);

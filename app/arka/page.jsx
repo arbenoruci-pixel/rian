@@ -11,6 +11,8 @@ import WorkerBonusHandoffSummary, { shouldShowWorkerBonusHandoff } from '@/compo
 import '@/components/ArkaExpenseComposer.css';
 import HandoffWizard from '@/components/HandoffWizard';
 import HandoffReceiptsPanel from '@/components/HandoffReceiptsPanel';
+import WorkerHandoffSubmission from '@/components/WorkerHandoffSubmission';
+import { workerHandoffApi } from '@/lib/workerHandoffClient';
 import OperationsTools from '@/components/OperationsTools';
 import { getHandoffOutstandingAmount } from '@/lib/handoffReceipts';
 import { fetchMealPolicy } from '@/lib/mealPolicyClient';
@@ -1987,6 +1989,7 @@ function PendingHandoffRow({ row, actor, onDone, workerSummary, onReviewAccept }
 function PendingExpenseRow({ row, actor, onDone, beneficiaryOptions = [] }) {
   const [busy, setBusy] = useState('');
   const [classifyOpen, setClassifyOpen] = useState(false);
+  const [linkedHandoff, setLinkedHandoff] = useState(null);
   const [decisionType, setDecisionType] = useState('BUSINESS_EXPENSE');
   const [beneficiaryPin, setBeneficiaryPin] = useState('');
   const [beneficiaryName, setBeneficiaryName] = useState('');
@@ -2034,9 +2037,23 @@ function PendingExpenseRow({ row, actor, onDone, beneficiaryOptions = [] }) {
   }
 
 
+  async function openExpenseReview(preselectType = '') {
+    setBusy('lookup');
+    try {
+      const result = await workerHandoffApi.lookupExpense(row.id);
+      if (result.handoffId != null) {
+        setClassifyOpen(false);
+        setLinkedHandoff(result.handoffId);
+      } else {
+        openClassificationModal(preselectType);
+      }
+    } catch (e) {
+      alert(e?.message || 'Nuk u verifikua lidhja e shpenzimit me dorëzimin. Riprovo.');
+    } finally { setBusy(''); }
+  }
   async function handleApprove() {
     if (safeUpper(row?.type || 'EXPENSE') === 'EXPENSE') {
-      openClassificationModal();
+      await openExpenseReview();
       return;
     }
     try {
@@ -2135,7 +2152,8 @@ function PendingExpenseRow({ row, actor, onDone, beneficiaryOptions = [] }) {
 
       alert('✅ SHPENZIMI U REFUZUA SI REJECTED_OPEN_CASH DHE AUDIT U MBYLL.');
     } catch (e) {
-      alert(`🔴 ${e?.message || 'NUK U RUAJT KLASIFIKIMI.'}`);
+      if (String(e?.message || '').includes('WHW_USE_EXPENSE_REVIEW')) { await openExpenseReview(type); }
+      else alert(`🔴 ${e?.message || 'NUK U RUAJT KLASIFIKIMI.'}`);
     } finally {
       setBusy('');
     }
@@ -2143,7 +2161,7 @@ function PendingExpenseRow({ row, actor, onDone, beneficiaryOptions = [] }) {
 
   async function handleReject() {
     if (safeUpper(row?.type || 'EXPENSE') === 'EXPENSE') {
-      openClassificationModal('REJECTED_OPEN_CASH');
+      await openExpenseReview('REJECTED_OPEN_CASH');
       return;
     }
 
@@ -2187,6 +2205,19 @@ function PendingExpenseRow({ row, actor, onDone, beneficiaryOptions = [] }) {
         </div>
       </div>
 
+      {linkedHandoff != null && (
+        <div className="arkaExpenseModalBackdrop" role="dialog" aria-modal="true">
+          <div className="arkaExpenseModalCard">
+            <div className="arkaExpenseModalHeader">
+              <div><div className="arkaExpenseModalTitle">SHPENZIM NGA DORËZIMI #{linkedHandoff}</div></div>
+              <button type="button" className="arkaTinyBtn" onClick={() => setLinkedHandoff(null)}>MBYLL</button>
+            </div>
+            <WorkerHandoffSubmission actor={actor} handoffId={linkedHandoff} defaultOpen focusPaymentId={row.id}
+              onChange={async () => { setLinkedHandoff(null); await onDone?.(row.id); }} />
+            <button type="button" className="arkaTinyBtn" onClick={() => window.location.assign('/arka?handoff=' + encodeURIComponent(linkedHandoff))}>HAP DORËZIMIN</button>
+          </div>
+        </div>
+      )}
       {classifyOpen ? (
         <div className="arkaExpenseModalBackdrop" role="dialog" aria-modal="true">
           <div className="arkaExpenseModalCard">

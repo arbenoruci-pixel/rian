@@ -78,7 +78,7 @@ function ExpenseReimbursement({ claim, api, onChanged }) {
   </section>;
 }
 
-function ExpenseClaim({ claim, canDecide, api, onChanged }) {
+function ExpenseClaim({ claim, canDecide, api, onChanged, receipt }) {
   const description = handoffExpenseDescription(claim.description) || 'Shpenzim';
   const [editing, setEditing] = useState(null), [note, setNote] = useState(''), [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -86,6 +86,9 @@ function ExpenseClaim({ claim, canDecide, api, onChanged }) {
   const pending = api.pendingExpense?.(claim.id);
   const cashFunded = claim.fundingSource === 'WORKER_COLLECTIONS';
   const extraDeduction = Number(claim.deductionAmount ?? (cashFunded ? claim.amount : 0));
+  const insufficientReceipt = cashFunded && extraDeduction > 0 && receipt?.tracked === true &&
+    (receipt.status !== 'PENDING_DISPATCH_APPROVAL' || receipt.outstanding + 0.001 < extraDeduction);
+  const approvalBlocked = claim.requiresActualReceipt || insufficientReceipt;
   const fundingText = cashFunded
     ? `Konfirmoj që ${money(claim.amount)} u paguan nga paratë e klientëve dhe nuk janë rimbursuar veçmas nga arka. Sqarohen ${money(extraDeduction)} të këtij dorëzimi.`
     : claim.fundingSource === 'DISPATCH_DRAWER'
@@ -93,7 +96,7 @@ function ExpenseClaim({ claim, canDecide, api, onChanged }) {
       : `Konfirmoj shpenzimin me para personale. Rimbursimi i tij trajtohet veçmas; shuma për dorëzim mbetet e njëjtë.`;
   async function decide(retry = false) {
     if (saving.current) return;
-    if (!retry && (note.trim().length < 4 || (editing === true && !confirmed))) {
+    if (!retry && (note.trim().length < 4 || (editing === true && (!confirmed || approvalBlocked)))) {
       setError('Shkruaje shënimin e verifikimit dhe konfirmo burimin e parave.'); return;
     }
     saving.current = true; setBusy(true); setError('');
@@ -118,14 +121,15 @@ function ExpenseClaim({ claim, canDecide, api, onChanged }) {
       <button type="button" style={button} disabled={busy} onClick={() => decide(true)}>{busy ? 'Duke verifikuar…' : 'Riprovo të njëjtin vendim'}</button>
     </div> : canDecide && claim.canDecide && <>
       {claim.requiresActualReceipt && <p style={{ ...muted, color:'#fde68a' }}>Përpara aprovimit, te “Prano paratë” regjistro shumën që e numërove fizikisht. Edhe kur pranon 0 €, regjistroje me shënim.</p>}
+      {insufficientReceipt && <p role="alert" style={{ ...muted, color:'#fca5a5' }}>Nuk mund të aprovohet: janë regjistruar {money(receipt.received)} si para të pranuara dhe mbeten vetëm {money(receipt.outstanding)}. Kërkohet verifikim/korrigjim i pranimit fizik të parave për të shmangur zbritjen e dyfishtë.</p>}
       {editing === null ? <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
-        <button type="button" style={{ ...button, background:'#166534', opacity:claim.requiresActualReceipt ? .55 : 1 }} disabled={claim.requiresActualReceipt} onClick={() => { setEditing(true); setError(''); }}>{claim.fundingSource === 'OWN_MONEY' ? 'Verifiko shpenzimin' : 'Aprovo shpenzimin'}</button>
+        <button type="button" style={{ ...button, background:'#166534', opacity:approvalBlocked ? .55 : 1 }} disabled={approvalBlocked} onClick={() => { setEditing(true); setError(''); }}>{claim.fundingSource === 'OWN_MONEY' ? 'Verifiko shpenzimin' : 'Aprovo shpenzimin'}</button>
         <button type="button" style={button} onClick={() => { setEditing(false); setError(''); }}>Refuzo kërkesën</button>
       </div> : <div style={{ display:'grid', gap:10 }}>
         <strong>{editing ? 'Verifiko burimin dhe shumën' : 'Shpjego refuzimin'}</strong>
         <label style={{ display:'grid', gap:6, fontSize:14 }}>Shënimi i verifikimit<textarea autoFocus rows={3} maxLength={1000} value={note} onChange={event => setNote(event.target.value)} style={field} disabled={busy} /></label>
         {editing && <label style={{ display:'flex', alignItems:'flex-start', gap:10, fontSize:14, lineHeight:1.5 }}><input type="checkbox" checked={confirmed} onChange={event => setConfirmed(event.target.checked)} disabled={busy} style={{ flexShrink:0, width:22, height:22 }} />{fundingText}</label>}
-        <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}><button type="button" style={button} disabled={busy} onClick={() => { setEditing(null); setConfirmed(false); setNote(''); setError(''); }}>Anulo</button><button type="button" style={{ ...button, background:editing ? '#166534' : '#991b1b' }} disabled={busy || note.trim().length < 4 || (editing && !confirmed)} onClick={() => decide(false)}>{busy ? 'Duke ruajtur…' : editing ? 'Konfirmo aprovimin' : 'Konfirmo refuzimin'}</button></div>
+        <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}><button type="button" style={button} disabled={busy} onClick={() => { setEditing(null); setConfirmed(false); setNote(''); setError(''); }}>Anulo</button><button type="button" style={{ ...button, background:editing ? '#166534' : '#991b1b' }} disabled={busy || note.trim().length < 4 || (editing && (!confirmed || approvalBlocked))} onClick={() => decide(false)}>{busy ? 'Duke ruajtur…' : editing ? 'Konfirmo aprovimin' : 'Konfirmo refuzimin'}</button></div>
       </div>}
     </>}
     {error && <div role="alert" style={{ color:'#fecaca', fontSize:14 }}>{error}</div>}
@@ -133,9 +137,9 @@ function ExpenseClaim({ claim, canDecide, api, onChanged }) {
   </article>;
 }
 
-export default function WorkerHandoffSubmission({ actor, handoffId, receiptVersion = '', onChange, api = workerHandoffApi }) {
+export default function WorkerHandoffSubmission({ actor, handoffId, receiptVersion = '', onChange, api = workerHandoffApi, defaultOpen = false, focusPaymentId = null }) {
   const actorId = actorKey(actor), scope = `${actorId}:${handoffId}`;
-  const [open, setOpen] = useState(false), [data, setData] = useState(null), [error, setError] = useState(''), [loading, setLoading] = useState(false);
+  const [open, setOpen] = useState(defaultOpen), [data, setData] = useState(null), [error, setError] = useState(''), [loading, setLoading] = useState(false);
   const generation = useRef(0), callbacks = useRef({ onChange }); callbacks.current = { onChange };
   const visible = data?.scope === scope && actorKey(getActor()) === actorId ? data : null;
   async function refresh() {
@@ -159,6 +163,7 @@ export default function WorkerHandoffSubmission({ actor, handoffId, receiptVersi
     try { await callbacks.current.onChange?.(); } catch {}
   }
   const submission = visible?.submission, snapshot = submission?.snapshot || {}, totals = snapshot.totals || {};
+  const claims = (visible?.claims || []).filter(claim => focusPaymentId == null || String(claim.paymentId) === String(focusPaymentId));
   return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary style={{ cursor:'pointer', padding:'10px 0', fontSize:14, color:'#93c5fd', fontWeight:750 }}>Deklarimi i punëtorit · Klientët, bonuset dhe shpenzimet</summary>
     {open && <div style={{ display:'grid', gap:12, paddingTop:8 }}>
@@ -183,7 +188,7 @@ export default function WorkerHandoffSubmission({ actor, handoffId, receiptVersi
         </div>
         <details><summary style={{ cursor:'pointer', padding:'10px 0', fontSize:14 }}>Pagesat e klientëve ({snapshot.payments?.length || 0})</summary><div style={{ display:'grid', gap:8 }}>{(snapshot.payments || []).map(payment => <div key={payment.id} style={{ ...block, gap:4, fontSize:14 }}><div style={{ display:'flex', justifyContent:'space-between', gap:8 }}><strong>{payment.clientName || 'Klienti'}</strong><strong style={{ whiteSpace:'nowrap' }}>{money(payment.amount)}</strong></div><span style={{ color:'#94a3b8', fontSize:12 }}>{payment.code ? `Kodi ${payment.code} · ` : ''}Pagesa #{payment.id}{payment.collectedAt ? ` · ${new Intl.DateTimeFormat('sq-AL', { timeZone:'Europe/Belgrade', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false }).format(new Date(payment.collectedAt))}` : ''}</span></div>)}</div></details>
         {(snapshot.bonuses || []).length > 0 && <details><summary style={{ cursor:'pointer', padding:'10px 0', fontSize:14 }}>Burimi i bonuseve ({snapshot.bonuses.length})</summary><div style={{ display:'grid', gap:8 }}>{snapshot.bonuses.map((bonus, index) => <div key={bonus.bonusId || bonus.paymentId || index} style={{ ...block, fontSize:13 }}><span>{bonus.kind === 'TRANSPORT' ? 'Transport' : 'Bazë'} · #{bonus.bonusId || bonus.paymentId} · {money(bonus.remainingAmount ?? bonus.amount)}</span></div>)}</div><p style={{ ...muted, marginTop:8 }}>Në këtë dorëzim janë llogaritur gjithsej {money(totals.bonusDeduction)}. Mbeten për herën tjetër {money(totals.bonusRemaining)}.</p></details>}
-        <div style={{ display:'grid', gap:10 }}><strong style={{ fontSize:14 }}>Shpenzimet e deklaruara ({visible.claims?.length || 0})</strong>{(visible.claims || []).length === 0 ? <p style={muted}>Nuk u deklaruan shpenzime në këtë dorëzim.</p> : visible.claims.map(claim => <ExpenseClaim key={`${scope}:${claim.id}`} claim={claim} canDecide={visible.canDecide} api={api} onChanged={changed} />)}</div>
+        <div style={{ display:'grid', gap:10 }}><strong style={{ fontSize:14 }}>Shpenzimet e deklaruara ({claims.length})</strong>{claims.length === 0 ? <p style={muted}>Nuk u deklaruan shpenzime në këtë dorëzim.</p> : claims.map(claim => <ExpenseClaim key={`${scope}:${claim.id}`} claim={claim} canDecide={visible.canDecide} receipt={visible.receipt} api={api} onChanged={changed} />)}</div>
       </>}
     </div>}
   </details>;

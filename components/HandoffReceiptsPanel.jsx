@@ -92,7 +92,7 @@ export default function HandoffReceiptsPanel({ actor, targetPin, onChange, onSum
   }
   async function submit(retry = false) {
     if (!current || saving.current || !intentReady) return;
-    if (!retry && (parsed == null || parsed > totals.outstanding || (editor.mode === 'resolve' && (!confirmNoCash || note.trim().length < 4)) || (parsed < totals.outstanding && note.trim().length < 4))) {
+    if (!retry && (parsed == null || parsed > totals.outstanding || (editor.mode === 'resolve' && (!confirmNoCash || note.trim().length < 4)) || (parsed < totals.outstanding && note.trim().length < 4) || (editor.mode === 'receive' && current.has_worker_submission && totals.received + parsed > Number(current.worker_declared_cash) + 0.005 && note.trim().length < 4))) {
       setError('Kontrollo shumën dhe shkruaje arsyen e diferencës.'); return;
     }
     saving.current = true; setBusy(true); setError('');
@@ -120,6 +120,7 @@ export default function HandoffReceiptsPanel({ actor, targetPin, onChange, onSum
         {values.resolved > 0 && <><dt>Sqaruar pa hyrje cash</dt><dd style={{ margin: 0 }}>{money(values.resolved)}</dd></>}
         <dt><strong>Mbetet për dorëzim</strong></dt><dd style={{ margin: 0, fontWeight: 850, color: values.outstanding ? '#fcd34d' : '#86efac' }}>{money(values.outstanding)}</dd>
       </dl>
+      {row.has_worker_submission && values.tracked && values.received > Number(row.worker_declared_cash) + 0.005 && <p role="alert" style={{ color:'#fcd34d', fontSize:13, margin:0 }}>Pranimi i regjistruar është {money(values.received - Number(row.worker_declared_cash))} më i lartë se deklarimi i punëtorit. Kontrollo numërimin dhe shpenzimet para aprovimit.</p>}
       {values.outstanding > 0 && visible.manager && row.can_receive === true && <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
         <button type="button" style={{ ...button, background: '#166534' }} onClick={() => edit(row, 'receive')}>Prano paratë</button>
         {values.tracked && row.worker_id !== actorId && <button type="button" style={button} onClick={() => edit(row, 'resolve')}>Sqaro diferencën</button>}
@@ -143,6 +144,7 @@ export default function HandoffReceiptsPanel({ actor, targetPin, onChange, onSum
     {current && editor && <div role="dialog" aria-modal="true" aria-label={editor.mode === 'receive' ? 'Prano paratë e dorëzimit' : 'Sqaro diferencën pa cash'} onKeyDown={event => { if (event.key === 'Escape' && !busy) setEditor(null); }} style={{ position: 'fixed', inset: 0, zIndex: 10050, background: 'rgba(0,0,0,.78)', overflowY: 'auto', padding: 'max(16px,env(safe-area-inset-top)) 16px max(16px,env(safe-area-inset-bottom))', display: 'grid', alignItems: 'center' }}><div style={{ ...panel, width: '100%', maxWidth: 520, boxSizing: 'border-box', margin: 'auto' }}>
       <h3 style={{ margin: 0 }}>{editor.mode === 'receive' ? 'Sa para i pranove realisht?' : 'Sqaro diferencën pa hyrje cash'}</h3>
       <div>{current.worker_name} · Dorëzimi #{current.id}<br /><strong>Mbeten {money(totals.outstanding)}</strong><br />Pranuar më parë: {money(totals.received)}</div><p style={{ margin:0, fontSize:13, color:'#cbd5e1' }}>Kontrollo shumën e pranuar në server dhe historikun para se të përsëritësh një konfirmim. Shkruaj vetëm paratë e reja që numërove fizikisht.</p>
+      {editor.mode === 'receive' && current.has_worker_submission && <p style={{ margin:0, color:'#93c5fd', fontSize:14 }}>Punëtori deklaroi fizikisht {money(current.worker_declared_cash)} në total. Konfirmo vetëm shumën që numërove vetë.</p>}
       {!intentReady && !intentError && <div role="status" style={{ color: '#cbd5e1' }}>Duke kontrolluar konfirmimet e ruajtura…</div>}
       {intentError && <div role="alert" style={{ color: '#fecaca' }}>{intentError}<div style={{ marginTop: 8 }}><button type="button" disabled={busy} style={button} onClick={() => refreshIntent()}>Riprovo kontrollin</button></div></div>}
       {intent ? <div role="status" style={{ color: '#fde68a' }}>Veprimi i mëparshëm pret konfirmimin: {intent.action === 'receive' ? 'Pranim' : 'Sqarim'} {money(intent.amount)}. Riprovohet i njëjti veprim.</div> : <>
@@ -150,6 +152,7 @@ export default function HandoffReceiptsPanel({ actor, targetPin, onChange, onSum
         <label style={{ display: 'grid', gap: 6 }}>{editor.mode === 'receive' ? 'Shuma e numëruar (€)' : 'Shuma për sqarim (€)'}<input autoFocus inputMode="decimal" value={amount} onChange={event => setAmount(event.target.value)} style={field} disabled={busy || !intentReady} /></label>
         <label style={{ display: 'grid', gap: 6 }}>Arsyeja / shënimi<textarea value={note} onChange={event => setNote(event.target.value)} maxLength={1000} rows={3} style={field} disabled={busy || !intentReady} /></label>
         {editor.mode === 'resolve' && <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14 }}><input type="checkbox" checked={confirmNoCash} onChange={event => setConfirmNoCash(event.target.checked)} style={{ width: 22, height: 22 }} />Konfirmoj sqarimin e kësaj shume pa pranim parash. Arsyeja dhe emri im ruhen në historik.</label>}
+        {editor.mode === 'receive' && current.has_worker_submission && parsed != null && totals.received + parsed > Number(current.worker_declared_cash) + 0.005 && <p role="alert" style={{ color:'#fde68a', margin:0 }}>Shuma e pranuar do të jetë më e lartë se deklarimi i punëtorit. Shkruaj arsyen e verifikuar para konfirmimit.</p>}
         {parsed != null && parsed <= totals.outstanding && <strong style={{ color: '#fcd34d' }}>Pas veprimit mbeten {money(totals.outstanding - parsed)}</strong>}
       </>}
       {error && <div role="alert" style={{ color: '#fecaca' }}>{error}</div>}
