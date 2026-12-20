@@ -15,8 +15,6 @@ import WorkerHandoffSubmission from '@/components/WorkerHandoffSubmission';
 import { workerHandoffApi } from '@/lib/workerHandoffClient';
 import OperationsTools from '@/components/OperationsTools';
 import { getHandoffOutstandingAmount } from '@/lib/handoffReceipts';
-import { fetchMealPolicy } from '@/lib/mealPolicyClient';
-import { dailyMealsAllowed as policyAllowsDailyMeals } from '@/lib/mealPolicy';
 import { openStaffMessages } from '@/lib/staffMessagesClient';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { getActor } from '@/lib/actorSession';
@@ -32,16 +30,13 @@ import { getStartupIsolationLeftMs, isWithinStartupIsolationWindow } from '@/lib
 import {
   approveExpenseEntry,
   createExpenseEntry,
-  createMealDistributionEntry,
   isExtraSettled,
   listCashHandoffRecords,
-  listMealStaffOptions,
   listPendingPaymentRecords,
   listTodayWorkers,
   listWorkerArkaExtras,
   listWorkerHandoffs,
   listWorkerPendingPayments,
-  listWorkerMealRowsToday,
   rejectExpenseEntry,
 } from '@/lib/arkaService';
 import {
@@ -63,7 +58,6 @@ const ERROR_COOLDOWN_MS = 8000;
 const MUTATION_COOLDOWN_MS = 2600;
 const MUTATION_PRIMARY_DELAY_MS = 1400;
 const INITIAL_MANAGER_SECONDARY_DELAY_MS = 1400;
-const FOOD_DEDUCTION = 3;
 const EXTRA_TYPES = new Set(['TIMA', 'EXPENSE', 'MEAL_PAYMENT', 'MEAL_COVERED', 'READY_48H_BONUS']);
 // BASE_READY_48H_BONUS_V1:ARKA
 const NON_PAYMENT_STATUSES = new Set(['OWED', 'REJECTED', 'WORKER_DEBT', 'ADVANCE', 'PENDING_DISPATCH_APPROVAL', 'ACCEPTED_BY_DISPATCH']);
@@ -281,17 +275,6 @@ function isMealLikeRow(row = {}) {
   return type === 'MEAL_PAYMENT' || type === 'MEAL_COVERED' || /(?:ushqim|buk|food)/i.test(note);
 }
 
-function isWorkerMealRowToday(row = {}, pin = '') {
-  const cleanPin = String(pin || '').trim();
-  if (!cleanPin || !row || !isMealLikeRow(row)) return false;
-  const status = statusOf(row);
-  if (['REJECTED', 'REFUZUAR'].includes(status)) return false;
-  const creatorPin = String(row?.created_by_pin || '').trim();
-  const handedPin = String(row?.handed_by_pin || '').trim();
-  if (creatorPin !== cleanPin && handedPin !== cleanPin) return false;
-  return isBelgradeToday(row?.created_at || row?.handed_at || row?.updated_at);
-}
-
 function cleanWorkerExpenseNote(row = {}) {
   const parsed = parseExpenseRequestNote(row?.note || '');
   return String(parsed?.displayNote || row?.note || 'SHPENZIM').trim();
@@ -302,19 +285,6 @@ function workerExpenseProposal(row = {}) {
   if (rowType === 'MEAL_PAYMENT' || rowType === 'MEAL_COVERED') return 'USHQIM';
   const parsed = parseExpenseRequestNote(row?.note || '');
   return expenseProposalLabel(parsed?.requestType || (rowType === 'EXPENSE' ? 'BUSINESS_EXPENSE' : ''));
-}
-
-function mealTodayAlertText(rows = []) {
-  const row = (Array.isArray(rows) ? rows : []).find(Boolean) || {};
-  const stamp = fmtPaymentStamp(row?.created_at || row?.handed_at || row?.updated_at) || fmtDate(row?.created_at || row?.handed_at || row?.updated_at);
-  return [
-    'Ushqimi për sot është regjistruar tashmë.',
-    '',
-    `Shuma: ${euro(row?.amount)}`,
-    `Status: ${readableArkaStatus(row?.status)}`,
-    `Ora: ${stamp || '—'}`,
-    `Note: ${cleanExpenseRequestBaseNote(row?.note || '') || row?.note || 'USHQIM'}`,
-  ].join('\n');
 }
 
 function extractExpenseDecisionId(data) {
@@ -548,17 +518,6 @@ function isoDay(v) {
 function isToday(v) {
   const now = isoDay(new Date());
   return !!now && isoDay(v) === now;
-}
-function isMealCoveredForPinToday(row, pin) {
-  const cleanPin = String(pin || '').trim();
-  if (!cleanPin || typeOf(row) !== 'MEAL_COVERED') return false;
-  const status = statusOf(row);
-  if (['REJECTED', 'REFUZUAR'].includes(status)) return false;
-  const targetPin = String(row?.handed_by_pin || '').trim();
-  return targetPin === cleanPin && isToday(row?.created_at || row?.handed_at || row?.updated_at);
-}
-function staffMealCoveredToday(row) {
-  return !!(row?.meal_covered_today || row?.mealCoveredToday || row?.has_meal_today);
 }
 function amountOf(row) {
   return n(row?.amount ?? row?.value ?? row?.total_amount ?? row?.sum);
@@ -1403,7 +1362,7 @@ function ArkaHistoryGroup({ group }) {
           </>
         )}
         <HistoryMetricLine label="Shpenzime" value={euro(totals.expenseTotal)} />
-        <HistoryMetricLine label="Ushqim" value={group?.meals?.length ? `REGJISTRUAR • ${euro(totals.mealTotal)}` : 'NUK KA'} />
+        {group?.meals?.length ? <HistoryMetricLine label="Ushqim i regjistruar" value={euro(totals.mealTotal)} /> : null}
         <HistoryMetricLine label="Dorëzime te dispatch" value={euro(totals.handoffTotal)} />
         <HistoryMetricLine label="Status i ditës" value={totals.dayStatus || '—'} />
       </div>
@@ -1467,9 +1426,9 @@ function ArkaHistoryGroup({ group }) {
         )) : <div className="arkaEmpty">S’KA SHPENZIME PËR KËTË DATË.</div>}
       </div>
 
-      <div>
+      {group?.meals?.length ? <div>
         <div className="arkaSectionTitle">USHQIMI</div>
-        {group?.meals?.length ? group.meals.map((row) => (
+        {group.meals.map((row) => (
           <HistoryRow
             key={`hist_meal_${group.pin}_${row.id}`}
             title="REGJISTRUAR"
@@ -1478,8 +1437,8 @@ function ArkaHistoryGroup({ group }) {
             rightText={historyStatusLabel(row?.status)}
             tone={statusOf(row) === 'ACCEPTED_BY_DISPATCH' ? 'ok' : 'warn'}
           />
-        )) : <div className="arkaEmpty">Nuk ka ushqim të regjistruar për këtë datë.</div>}
-      </div>
+        ))}
+      </div> : null}
 
       <div className="arkaSectionCard" style={{ margin: 0, padding: 12, background: 'rgba(245,158,11,.06)', borderColor: 'rgba(245,158,11,.22)' }}>
         <div className="arkaSectionTitle">ÇKA KA MBETUR HAPUR</div>
@@ -2338,9 +2297,6 @@ function ArkaAccountPage() {
   const [secondaryLoading, setSecondaryLoading] = useState(false);
   const [secondaryError, setSecondaryError] = useState('');
   const [receiptSummary, setReceiptSummary] = useState(null);
-  const [mealPolicy, setMealPolicy] = useState(null);
-  const [mealPolicyError, setMealPolicyError] = useState('');
-  const [mealPolicyRetry, setMealPolicyRetry] = useState(0);
   const [error, setError] = useState('');
   const [workerSnapshot, setWorkerSnapshot] = useState(null);
   const [unifiedWorkerFinance, setUnifiedWorkerFinance] = useState(null);
@@ -2348,10 +2304,7 @@ function ArkaAccountPage() {
   const [pendingHandoffs, setPendingHandoffs] = useState([]);
   const [pendingExpenseApprovals, setPendingExpenseApprovals] = useState([]);
   const [cashAcceptReview, setCashAcceptReview] = useState(null);
-  const [mealOptions, setMealOptions] = useState([]);
-  const [selectedMealPins, setSelectedMealPins] = useState([]);
-  const [mealCoworkersOpen, setMealCoworkersOpen] = useState(false);
-  const [mealFormOpen, setMealFormOpen] = useState(false);
+  const [expenseStaffOptions, setExpenseStaffOptions] = useState([]);
   const [expenseFormOpen, setExpenseFormOpen] = useState(false);
   const [expenseTitle, setExpenseTitle] = useState('');
   const [expenseAmount, setExpenseAmount] = useState('');
@@ -2392,36 +2345,6 @@ function ArkaAccountPage() {
   const masterPersonalMode = isPersonalArkaMode(actor, arkaSearch.toString());
   const isWorker = actorIsWorkerAccount(actor) || masterPersonalMode;
   const canManage = roleCanManage(role) && !masterPersonalMode;
-  const dailyFoodAvailable = mealPolicy ? policyAllowsDailyMeals(mealPolicy) : false;
-
-  useEffect(() => {
-    let live = true;
-    let generation = 0;
-    let timer;
-    setMealPolicy(null);
-    setMealPolicyError('');
-    const refresh = async () => {
-      if (!actor?.pin) return;
-      const attempt = ++generation;
-      try {
-        const next = await fetchMealPolicy({ force: true });
-        if (!live || attempt !== generation) return;
-        setMealPolicy(next);
-        setMealPolicyError('');
-        if (!policyAllowsDailyMeals(next)) setMealFormOpen(false);
-        clearTimeout(timer);
-        if (next.nextActivationAt) timer = setTimeout(refresh, Math.max(250, Math.min(2147483000, Date.parse(next.nextActivationAt) - Date.parse(next.serverNow) + 500)));
-      } catch (error) {
-        if (live && attempt === generation) { setMealPolicy(null); setMealPolicyError(error?.message || 'Rregulli i ushqimit nuk u ngarkua.'); }
-      }
-    };
-    void refresh();
-    window.addEventListener('focus', refresh);
-    window.addEventListener('online', refresh);
-    window.addEventListener('tepiha:meal-policy-open', refresh);
-    window.addEventListener('tepiha:meal-policy-updated', refresh);
-    return () => { live = false; clearTimeout(timer); window.removeEventListener('focus', refresh); window.removeEventListener('online', refresh); window.removeEventListener('tepiha:meal-policy-open', refresh); window.removeEventListener('tepiha:meal-policy-updated', refresh); };
-  }, [actor?.id, actor?.pin, mealPolicyRetry]);
   const canOpenKapaku = canManage && (String(actor?.pin || '').trim() === '2380' || String(actor?.pin || '').trim() === '4563' || ['MASTER', 'ADMIN', 'ADMIN_MASTER', 'SUPERADMIN', 'DISPATCH'].includes(normalizeArkaRole(role)));
 
   useEffect(() => {
@@ -2449,7 +2372,7 @@ function ArkaAccountPage() {
       const cached = readStoredJson(getWorkerArkaCacheKey(act.pin));
       if (!cached || typeof cached !== 'object') return false;
       if (cached?.workerSnapshot) setWorkerSnapshot(cached.workerSnapshot || null);
-      setMealOptions(Array.isArray(cached?.mealOptions) ? cached.mealOptions : []);
+      setExpenseStaffOptions(Array.isArray(cached?.expenseStaffOptions) ? cached.expenseStaffOptions : []);
       setPendingHandoffs(Array.isArray(cached?.pendingHandoffs) ? cached.pendingHandoffs : []);
       setPendingExpenseApprovals(Array.isArray(cached?.pendingExpenseApprovals) ? cached.pendingExpenseApprovals : []);
       setLoading(false);
@@ -2609,32 +2532,6 @@ function ArkaAccountPage() {
     return map;
   }, [workerCards]);
 
-  const selfMealTodayRows = useMemo(() => {
-    const pin = String(actor?.pin || '').trim();
-    if (!pin || !workerSnapshot) return [];
-    const rows = [
-      ...(Array.isArray(workerSnapshot?.allExtraRows) ? workerSnapshot.allExtraRows : []),
-      ...(Array.isArray(workerSnapshot?.mealCoveredRows) ? workerSnapshot.mealCoveredRows : []),
-      ...(Array.isArray(workerSnapshot?.mealPaymentRows) ? workerSnapshot.mealPaymentRows : []),
-      ...(Array.isArray(workerSnapshot?.extraRows) ? workerSnapshot.extraRows : []),
-    ];
-    return mapUniqueById(rows).filter((row) => isWorkerMealRowToday(row, pin));
-  }, [actor?.pin, workerSnapshot]);
-
-  const selfMealCoveredToday = selfMealTodayRows.length > 0;
-
-  const canIncludeSelfMeal = !!workerSnapshot?.hasTodayBasePayment && !selfMealCoveredToday;
-
-  const selectedMealWorkers = useMemo(() => {
-    const selected = new Set((selectedMealPins || []).map((pin) => String(pin || '').trim()).filter(Boolean));
-    return (Array.isArray(mealOptions) ? mealOptions : []).filter((row) => selected.has(String(row?.pin || '').trim()));
-  }, [mealOptions, selectedMealPins]);
-
-  const selectedOpenMealWorkers = useMemo(() => (selectedMealWorkers || []).filter((row) => !staffMealCoveredToday(row)), [selectedMealWorkers]);
-  const selectedCoveredMealWorkers = useMemo(() => (selectedMealWorkers || []).filter((row) => staffMealCoveredToday(row)), [selectedMealWorkers]);
-  const mealSubmitPeopleCount = selectedOpenMealWorkers.length + (canIncludeSelfMeal ? 1 : 0);
-  const mealSubmitTotal = mealSubmitPeopleCount * FOOD_DEDUCTION;
-
   const workerOpenExpenseRows = useMemo(() => {
     const pin = String(actor?.pin || '').trim();
     if (!pin || !workerSnapshot) return [];
@@ -2759,7 +2656,7 @@ function ArkaAccountPage() {
     const pin = String(currentActor?.pin || '').trim();
     if (!pin) {
       setWorkerSnapshot(null);
-      setMealOptions([]);
+      setExpenseStaffOptions([]);
       return;
     }
 
@@ -2770,11 +2667,11 @@ function ArkaAccountPage() {
       return [];
     };
 
-    const [payments, extras, handoffs, mealStaff, financeUser] = await Promise.all([
+    const [payments, extras, handoffs, expenseStaff, financeUser] = await Promise.all([
       withArkaTimeout(listWorkerPendingPayments(pin, WORKER_PAYMENTS_LIMIT), 'worker_payments', 4200).catch((err) => swallowToEmpty('payments', err)),
       withArkaTimeout(listWorkerArkaExtras(pin, WORKER_EXTRAS_LIMIT), 'worker_extras', 4200).catch((err) => swallowToEmpty('extras', err)),
       withArkaTimeout(listWorkerHandoffs(pin, WORKER_HANDOFFS_LIMIT), 'worker_handoffs', 4200).catch((err) => swallowToEmpty('handoffs', err)),
-      withArkaTimeout(listMealStaffOptions({ excludePin: pin }), 'meal_staff', 4200).catch((err) => swallowToEmpty('meal_staff', err)),
+      withArkaTimeout(listTodayWorkers(), 'expense_staff', 4200).then(rows => rows.filter(row => String(row.pin || '').trim() !== pin)).catch(() => []),
       withArkaTimeout(fetchSessionUserByPin(pin), 'worker_finance_profile', 2600).catch(() => null),
     ]);
 
@@ -2782,7 +2679,7 @@ function ArkaAccountPage() {
       const cached = readStoredJson(getWorkerArkaCacheKey(pin));
       if (cached && typeof cached === 'object') {
         setWorkerSnapshot(cached?.workerSnapshot || null);
-        setMealOptions(Array.isArray(cached?.mealOptions) ? cached.mealOptions : []);
+        setExpenseStaffOptions(Array.isArray(cached?.expenseStaffOptions) ? cached.expenseStaffOptions : []);
         setPendingHandoffs(Array.isArray(cached?.pendingHandoffs) ? cached.pendingHandoffs : []);
         setPendingExpenseApprovals(Array.isArray(cached?.pendingExpenseApprovals) ? cached.pendingExpenseApprovals : []);
         const now = Date.now();
@@ -2805,10 +2702,10 @@ function ArkaAccountPage() {
     }
     const snapshot = summarizeArkaCore({ worker: financeActor, paymentRows: payments, extraRows: extras, handoffRows: handoffs, transportOrdersById });
     setWorkerSnapshot(snapshot);
-    setMealOptions(Array.isArray(mealStaff) ? mealStaff : []);
+    setExpenseStaffOptions(Array.isArray(expenseStaff) ? expenseStaff : []);
     mergeStoredJsonDeferred(getWorkerArkaCacheKey(pin), {
       workerSnapshot: snapshot,
-      mealOptions: Array.isArray(mealStaff) ? mealStaff : [],
+      expenseStaffOptions: Array.isArray(expenseStaff) ? expenseStaff : [],
       pendingHandoffs: Array.isArray(handoffs) ? handoffs : [],
       pendingExpenseApprovals: [],
     });
@@ -2819,7 +2716,7 @@ function ArkaAccountPage() {
 
   async function loadManagerPrimary() {
     setWorkerSnapshot(null);
-    setMealOptions([]);
+    setExpenseStaffOptions([]);
     try {
       const staff = await withArkaTimeout(listTodayWorkers(), 'today_workers', 4200);
       const workerRows = (Array.isArray(staff) ? staff : []).filter((row) => roleIsArkaVisibleAccount(row?.role));
@@ -3174,58 +3071,7 @@ function ArkaAccountPage() {
     };
   }, [actor?.pin, actor?.role]);
 
-  async function fetchSelfMealRowsTodayFromDb() {
-    const pin = String(actor?.pin || '').trim();
-    if (!pin) return [];
-    const bounds = belgradeDayBoundsIso(new Date());
-    const select = MANAGER_PAYMENT_SELECT;
-    const [createdRes, handedRes] = await Promise.all([
-      supabase
-        .from('arka_pending_payments')
-        .select(select)
-        .eq('created_by_pin', pin)
-        .gte('created_at', bounds.startIso)
-        .lt('created_at', bounds.endIso)
-        .order('created_at', { ascending: false })
-        .limit(120),
-      supabase
-        .from('arka_pending_payments')
-        .select(select)
-        .eq('handed_by_pin', pin)
-        .gte('created_at', bounds.startIso)
-        .lt('created_at', bounds.endIso)
-        .order('created_at', { ascending: false })
-        .limit(120),
-    ]);
-    const error = createdRes?.error || handedRes?.error;
-    if (error) throw error;
-    return mapUniqueById([...(createdRes?.data || []), ...(handedRes?.data || [])])
-      .filter((row) => isWorkerMealRowToday(row, pin))
-      .sort(byDateDesc);
-  }
-
-  async function getSelfMealRowsTodaySafe() {
-    try {
-      const dbRows = await fetchSelfMealRowsTodayFromDb();
-      if (dbRows.length) return dbRows;
-    } catch (err) {
-      try { console.warn('[ARKA][MEAL] duplicate check failed, using current snapshot:', err); } catch {}
-    }
-    return selfMealTodayRows;
-  }
-
-  async function openMealForm() {
-    if (!dailyFoodAvailable) return alert(mealPolicyError || (mealPolicy ? 'Ushqimi paguhet me rrogën mujore.' : 'Prit derisa të kontrollohet rregulli i ushqimit.'));
-    const rows = await getSelfMealRowsTodaySafe();
-    if (rows.length) {
-      setMealFormOpen(false);
-      alert(mealTodayAlertText(rows));
-      return;
-    }
-    setMealFormOpen(true);
-  }
-
-    async function submitExpense() {
+  async function submitExpense() {
     const title = String(expenseTitle || '').trim();
     const amount = parseAmountInput(expenseAmount);
 
@@ -3291,46 +3137,6 @@ function ArkaAccountPage() {
     }
   }
 
-  async function submitMeal() {
-    const liveMealRows = await getSelfMealRowsTodaySafe();
-    const includeSelf = !!workerSnapshot?.hasTodayBasePayment && liveMealRows.length === 0;
-    const selectedWorkers = selectedOpenMealWorkers;
-    if (liveMealRows.length) {
-      setMealFormOpen(false);
-      return alert(mealTodayAlertText(liveMealRows));
-    }
-    if (!includeSelf && !selectedWorkers.length) {
-      if (liveMealRows.length || selfMealCoveredToday) return alert(mealTodayAlertText(liveMealRows.length ? liveMealRows : selfMealTodayRows));
-      return alert('🔴 ZGJIDH NJË KOLEG OSE DUHET ME PAS SË PAKU 1 PAGESË BAZË SOT PËR USHQIMIN TËND.');
-    }
-    if (selectedCoveredMealWorkers.length) {
-      const names = selectedCoveredMealWorkers.map((row) => String(row?.name || row?.pin || '').toUpperCase()).filter(Boolean).join(', ');
-      return alert(`🔴 KËTA PUNTORË E KANË USHQIMIN E REGJISTRUAR SOT: ${names}`);
-    }
-    try {
-      setBusy('meal');
-      await createMealDistributionEntry({
-        actor,
-        payerPin: actor?.pin,
-        payerName: actor?.name,
-        payerRole: actor?.role,
-        coveredWorkers: selectedWorkers,
-        amountPerPerson: FOOD_DEDUCTION,
-        includePayerMeal: includeSelf,
-        note: 'USHQIM EKIPI',
-      });
-      setSelectedMealPins([]);
-      setMealCoworkersOpen(false);
-      setMealFormOpen(false);
-      await scheduleManagerMutationRefresh(actor);
-      alert('✅ USHQIMI U REGJISTRUA.');
-    } catch (e) {
-      alert(`🔴 ${e?.message || 'NUK U REGJISTRUA USHQIMI.'}`);
-    } finally {
-      setBusy('');
-    }
-  }
-
   // WORKER_HANDOFF_WIZARD_V1: every worker reviews one server snapshot and counts physical cash.
   function openHandoffWizard() {
     if (busyRef.current) return;
@@ -3363,28 +3169,6 @@ function ArkaAccountPage() {
     const [y, m, d] = key.split('-');
     return `${d}.${m}.${y}`;
   })();
-  const primaryMealTodayRow = selfMealTodayRows[0] || null;
-
-  function handleExpenseBeneficiaryPinChange(value) {
-    const cleanPin = String(value || '').trim();
-    setExpenseBeneficiaryPin(cleanPin);
-    const target = (mealOptions || []).find((row) => String(row?.pin || '').trim() === cleanPin);
-    if (target) setExpenseBeneficiaryName(String(target?.name || cleanPin).trim());
-  }
-
-  function toggleMealPin(pin) {
-    const cleanPin = String(pin || '').trim();
-    if (!cleanPin) return;
-    const target = (mealOptions || []).find((row) => String(row?.pin || '').trim() === cleanPin);
-    if (target && staffMealCoveredToday(target)) {
-      alert('🔴 KY PUNTOR E KA TASHMË USHQIMIN E REGJISTRUAR SOT.');
-      return;
-    }
-    setSelectedMealPins((current) => current.includes(cleanPin)
-      ? current.filter((item) => item !== cleanPin)
-      : [...current, cleanPin]);
-  }
-
   return (
     <div className="arkaSimplePage">
       <div className="arkaSimpleTop">
@@ -3667,22 +3451,6 @@ function ArkaAccountPage() {
             </div>
           </section>
 
-          {dailyFoodAvailable || selfMealCoveredToday ? <section className="arkaSectionCard">
-            <div className="arkaSectionHeadCompact">
-              <div>
-                <div className="arkaSectionTitle">USHQIMI SOT</div>
-              </div>
-              <div className={`arkaCashTotalPill ${selfMealCoveredToday ? 'ok' : ''}`}>{selfMealCoveredToday ? 'REGJISTRUAR' : 'PA USHQIM'}</div>
-            </div>
-            {selfMealCoveredToday ? (
-              <div className="arkaPendingRow" style={{ alignItems: 'stretch', flexDirection: 'column', gap: 8 }}>
-                <div className="arkaPendingName">REGJISTRUAR</div>
-                <div className="arkaPendingMeta">{euro(primaryMealTodayRow?.amount)} — {fmtPaymentStamp(primaryMealTodayRow?.created_at || primaryMealTodayRow?.handed_at) || fmtDate(primaryMealTodayRow?.created_at || primaryMealTodayRow?.handed_at)} — {readableArkaStatus(primaryMealTodayRow?.status)}</div>
-                <div className="arkaPendingMeta">{cleanExpenseRequestBaseNote(primaryMealTodayRow?.note || '') || primaryMealTodayRow?.note || 'USHQIM'}</div>
-              </div>
-            ) : <div className="arkaEmpty">USHQIMI NUK ËSHTË REGJISTRUAR SOT.</div>}
-          </section> : null}
-
           {handoffPreviewVisible ? <HandoffWizard
             open={handoffWizard.open}
             actor={actor}
@@ -3697,15 +3465,11 @@ function ArkaAccountPage() {
             <div className="arkaWorkerActionHubHead">
               <div>
                 <div className="arkaSectionTitle">VEPRIME TË SHPEJTA</div>
-                <div className="arkaSectionSub">{dailyFoodAvailable ? 'REGJISTRO SHPENZIM OSE USHQIM ME PAK PREKJE.' : 'REGJISTRO SHPENZIMIN DHE KONTROLLO DORËZIMIN.'}</div>
+                <div className="arkaSectionSub">REGJISTRO SHPENZIMIN DHE KONTROLLO DORËZIMIN.</div>
               </div>
             </div>
 
-            {mealPolicyError ? <div className="arkaReviewWarn" role="alert">
-              {mealPolicyError} <button type="button" className="arkaGhostBtn" onClick={() => setMealPolicyRetry(value => value + 1)}>Provo përsëri</button>
-            </div> : null}
-
-            <div className="arkaWorkerActionHubGrid">
+            <div className="arkaWorkerActionHubGrid" style={{ gridTemplateColumns: "1fr" }}>
               <button
                 type="button"
                 className="arkaLaunchAction expense"
@@ -3720,17 +3484,6 @@ function ArkaAccountPage() {
                 <span className="arkaLaunchActionCopy"><b>REGJISTRO SHPENZIM</b><small>BIZNES OSE PERSONAL / AVANS</small></span>
                 <span className="arkaLaunchActionArrow">›</span>
               </button>
-
-              {dailyFoodAvailable ? <button
-                type="button"
-                className="arkaLaunchAction meal"
-                disabled={!!busy || selfMealCoveredToday}
-                onClick={openMealForm}
-              >
-                <span className="arkaLaunchActionIcon">3€</span>
-                <span className="arkaLaunchActionCopy"><b>{selfMealCoveredToday ? 'USHQIMI U REGJISTRUA' : 'REGJISTRO USHQIM'}</b><small>{selfMealCoveredToday ? 'ËSHTË RUAJTUR PËR SOT' : 'PËR TY OSE PËR KOLEGËT'}</small></span>
-                <span className="arkaLaunchActionArrow">›</span>
-              </button> : null}
             </div>
           </div>
 
@@ -3747,7 +3500,7 @@ function ArkaAccountPage() {
             requestType={expenseRequestType}
             beneficiaryPin={expenseBeneficiaryPin}
             beneficiaryName={expenseBeneficiaryName}
-            staffOptions={mealOptions}
+            staffOptions={expenseStaffOptions}
             error={expenseFormError}
             onTitleChange={(value) => {
               setExpenseTitle(value);
@@ -3781,29 +3534,6 @@ function ArkaAccountPage() {
             }}
             onSubmit={submitExpense}
           />
-          {mealFormOpen && dailyFoodAvailable && !selfMealCoveredToday ? (
-            <div className="arkaActionPanel">
-              <div className="arkaActionHeader">USHQIMI I DITËS</div>
-              <div className="arkaSimpleSub">3€ PËR PERSON. NUK LEJOHET DY HERË PËR TË NJËJTËN DITË.</div>
-              <div className="arkaWorkerFoot muted" style={{ marginTop: 8 }}>
-                <span>USHQIMI YT: {workerSnapshot.hasTodayBasePayment ? 'GATI PËR RUAJTJE' : 'KËRKON PAGESË BAZË SOT'}</span>
-                <button type="button" className="arkaTopBtn" disabled={!!busy} onClick={() => setMealCoworkersOpen((v) => !v)}>{mealCoworkersOpen ? 'MBYLLE KOLEGËT' : '+ SHTO USHQIM PËR KOLEG'}</button>
-              </div>
-              {mealCoworkersOpen ? (
-                <>
-                  <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
-                    {mealOptions.length ? mealOptions.map((row) => { const pin = String(row?.pin || '').trim(); const checked = selectedMealPins.includes(pin); const alreadyCovered = staffMealCoveredToday(row); return (<label key={pin} className="arkaPendingRow" style={{ cursor: alreadyCovered ? 'not-allowed' : 'pointer', opacity: alreadyCovered ? 0.55 : 1 }}><div><div className="arkaPendingName">{String(row?.name || pin).toUpperCase()}</div><div className="arkaPendingMeta">PIN {pin} • {row?.active_today ? 'AKTIV SOT' : 'JO AKTIV SOT'}{alreadyCovered ? ' • USHQIMI U REGJISTRUA SOT' : ''}</div></div><div className="arkaPendingRight"><input type="checkbox" disabled={alreadyCovered} checked={checked && !alreadyCovered} onChange={() => toggleMealPin(pin)} /></div></label>); }) : <div className="arkaEmpty">S’KA KOLEGË PËR T’U PËRFSHIRË.</div>}
-                  </div>
-                  <div className="arkaWorkerFoot" style={{ marginTop: 12 }}><span>TË ZGJEDHUR: {selectedOpenMealWorkers.length}</span><span>{selectedCoveredMealWorkers.length ? `TË BLLOKUAR: ${selectedCoveredMealWorkers.length}` : ''}</span></div>
-                </>
-              ) : null}
-              <div className="arkaWorkerFoot" style={{ marginTop: 12 }}>
-                <span>{mealSubmitPeopleCount ? `${mealSubmitPeopleCount} PERSONA` : 'ASNJË PËR RUAJTJE'}</span>
-                <button type="button" className="arkaSolidBtn" disabled={!!busy || mealSubmitPeopleCount <= 0} onClick={submitMeal}>{busy === 'meal' ? '...' : `${selectedOpenMealWorkers.length ? 'RUAJ USHQIMIN' : 'RUAJ USHQIMIN TIM'} • ${euro(mealSubmitTotal)}`}</button>
-              </div>
-            </div>
-          ) : null}
-
           <div className="arkaAdvancedDetails">
             <button
               type="button"

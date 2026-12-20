@@ -586,6 +586,19 @@
       });
     }
 
+    // A newly installed worker may receive its first navigation offline.
+    // Use the installed, revisioned index until a verified shell is available.
+    try {
+      var precached = await caches.match(cacheRequestForKey('/index.html'), {
+        cacheName: 'workbox-precache-v2-' + self.registration.scope,
+        ignoreSearch: true,
+      });
+      if (precached && precached.status === 200 && isUsableShellResponse(precached)) {
+        addAttempt(entry, 'installed_shell', 'hit', { responseStatus: precached.status });
+        return precached;
+      }
+    } catch (_) {}
+
     return null;
   }
 

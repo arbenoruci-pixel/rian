@@ -60,6 +60,9 @@ async function expense(actor,amount,{approved=false,manager,createdAt=null,note=
 const claim = (existingPaymentId,overrides={}) => ({clientKey:randomUUID(),existingPaymentId,amount:12,description:'Fixture supplies',spentOn:'2026-11-21',category:'SUPPLIES',recipient:'Fixture shop',fundingSource:'WORKER_COLLECTIONS',includesOwnMeal:false,...overrides});
 
 for(const path of migrationPaths) await db.exec(fs.readFileSync(path,'utf8'));
+const isolateDaily = fs.readFileSync('supabase/migrations/20261220055500_isolate_daily_meals_from_monthly_handoffs.sql','utf8');
+await db.exec(isolateDaily);
+await db.exec(isolateDaily);
 assert.deepEqual(await one('select to_jsonb(h) value from cash_handoffs h where id=$1',[oldHandoff.id]),oldHandoff);
 await assert.rejects(db.query("insert into cash_handoffs(worker_pin,worker_name,amount,status)values('7999','Historical fixture',1,'PENDING_DISPATCH_APPROVAL')"),/WHW_USE_WIZARD/);
 pass('additive migration reapplies safely and preserves an existing pending handover exactly');
@@ -358,7 +361,12 @@ await clock('2026-11-30T23:00:00Z');
 const decemberOptions={mealChoice:'monthly',expenses:[]};
 const decemberQuote=await preview(december,decemberOptions);
 assert.equal(decemberQuote.businessDate,'2026-12-01');assert.equal(decemberQuote.mealPolicy.dailyAllowed,false);
-assert.equal(decemberQuote.totals.mealDeduction,3);assert.equal(decemberQuote.totals.expectedCash,87);
+assert.equal(decemberQuote.totals.mealDeduction,0);assert.equal(decemberQuote.totals.expectedCash,90);
+assert.deepEqual(decemberQuote.meals,[]);
+assert.equal(decemberQuote.mealPolicy.requiresDecision,false);
+const historicalMeal = () => one("select to_jsonb(p) value from arka_pending_payments p where type='MEAL_PAYMENT' and created_by_pin=$1",[december.pin]);
+const beforeMonthlyHandoff=await historicalMeal();
+assert.equal(Number(beforeMonthlyHandoff.amount),3);
 await assert.rejects(preview(december,{mealChoice:'self',expenses:[]}),/MEAL|MONTHLY|POLICY|DAILY/);
 const beforeFoodBypass=await financialState();
 for(const fundingSource of ['WORKER_COLLECTIONS','DISPATCH_DRAWER','OWN_MONEY']) {
@@ -371,7 +379,7 @@ for(const fundingSource of ['WORKER_COLLECTIONS','DISPATCH_DRAWER','OWN_MONEY'])
 for(const id of [novemberPendingFood,novemberPostedFood]) {
   assert.ok(decemberQuote.existingExpenses.some(row=>Number(row.paymentId)===id));
   const oldFoodQuote=await preview(december,{mealChoice:'monthly',expenses:[claim(id,{category:'FOOD',description:'November team food',spentOn:'2026-11-30'})]});
-  assert.equal(oldFoodQuote.totals.claimedCollectionExpenses,12);assert.equal(oldFoodQuote.totals.projectedCash,75);
+  assert.equal(oldFoodQuote.totals.claimedCollectionExpenses,12);assert.equal(oldFoodQuote.totals.projectedCash,78);
 }
 const oldActorDecember=await preview(legacyExpenseActor,{mealChoice:'monthly',expenses:[]});
 assert.ok(!oldActorDecember.existingExpenses.some(row=>Number(row.paymentId)===postCutoffLegacyFood));
@@ -382,7 +390,8 @@ const mealRowsBefore=await one("select count(*)::int value from arka_pending_pay
 await submit(december,decemberQuote,{options:decemberOptions});
 assert.equal(await one("select count(*)::int value from arka_pending_payments where type='MEAL_PAYMENT' and created_by_pin=$1",[december.pin]),mealRowsBefore);
 await clock('2026-11-21T12:00:00Z');
-pass('December boundary disables fresh daily food while settling an earlier November meal once');
+assert.deepEqual(await historicalMeal(),beforeMonthlyHandoff);
+pass('Monthly policy excludes previous daily deductions from cash and leaves the November receipt untouched');
 
 const unrelated=await worker();const unrelatedCash=await payment(unrelated,17);const unrelatedExpense=await expense(unrelated,4);
 await db.exec('grant select,update on arka_pending_payments to anon; grant select(pin,name,is_active) on users to anon;');

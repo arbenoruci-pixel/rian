@@ -177,7 +177,7 @@ export default function WorkerHandoffSubmission({ actor, handoffId, receiptVersi
             <Line label="Pagesat e klientëve" amount={totals.grossCash} />
             {Number(totals.commission) > 0 && <Line label="Komision i mbajtur" amount={-Number(totals.commission)} />}
             <Line label="Bonuse të mbajtura" amount={-Number(totals.bonusDeduction || 0)} />
-            <Line label="Ushqim i llogaritur" amount={-Number(totals.mealDeduction || 0)} />
+            {Number(totals.mealDeduction) > 0 && <Line label="Ushqim i llogaritur" amount={-Number(totals.mealDeduction)} />}
             <Line label="Pritej pas zbritjeve" amount={submission.expectedCash} strong />
             <Line label="Shpenzime nga klientët · kërkesë" amount={-Number(totals.claimedCollectionExpenses || 0)} />
             <Line label="Nëse aprovohen këto shpenzime" amount={submission.projectedCash} strong />
