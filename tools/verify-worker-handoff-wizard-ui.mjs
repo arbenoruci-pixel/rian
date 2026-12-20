@@ -394,6 +394,7 @@ console.log('PASS food paid from client collections requires an explicit initial
 for(const carry of [0,3]) {
   const optionsSeen=[];const settings={daily:false,bonus:5,carry};
   const month=await openWizard({api:{pending:()=>null,preview:async options=>{optionsSeen.push(clone(options));return quote(options,settings);},submit:async payload=>reply(payload,settings)}});
+  assert.doesNotMatch(month.text(), /ushqim/i);
   await month.click('VAZHDO');await month.click('VAZHDO');
   assert.equal(month.button('E kam paguar vetë'),undefined);assert.doesNotMatch(month.text(),/Ushqimi për sot|E ka paguar një punëtor tjetër|Nuk kam marrë ushqim sot/);
   if(carry)assert.match(month.text(),/Ushqim i regjistruar për t’u zbritur/);

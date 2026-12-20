@@ -48,3 +48,13 @@ assert.equal(preview.mealSelfTotal,0);
 assert.equal(preview.mealCoveredTotal,0);
 assert.equal(savedMeal.amount,3);
 console.log('PASS worker cash summary excludes the old daily meal and retains other expenses');
+
+const wizardSource=fs.readFileSync('components/HandoffWizard.jsx','utf8');
+assert.doesNotMatch(wizardSource,/bonuseve dhe ushqimit|Kontrollo zgjedhjet e ushqimit/);
+const rules=wizardSource.slice(wizardSource.indexOf('function canSelectFood('),wizardSource.indexOf('const warningText'));
+const {canSelectFood}=await import('data:text/javascript;base64,'+Buffer.from('export '+rules).toString('base64'));
+assert.equal(canSelectFood(false,{description:'Buk'}),false);
+assert.equal(canSelectFood(false,{existingPaymentId:7,description:'Naftë'}),false);
+assert.equal(canSelectFood(false,{existingPaymentId:8,description:'Bukë'}),true);
+assert.equal(canSelectFood(true,{description:''}),true);
+console.log('PASS retired food option cannot be applied to new or unrelated expenses');
