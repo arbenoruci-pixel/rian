@@ -21,13 +21,20 @@ export default function MealPolicyNotice(){
   useEffect(()=>{
     if(publicRoute){setEnvelope(null);setError('');setBusy(false);return;}
     let alive=true;let timer;
+    let lastIdentity='',nextRefresh=0;
     const refresh=async()=>{
       if(document.visibilityState==='hidden')return;
-      const actor=getActor();const key=actorKey(actor);const generation=++version.current;
-      if(!actor?.id&&!actor?.user_id){setEnvelope(null);return;}
+      const actor=getActor();const key=actorKey(actor);
+      if(!actor?.id&&!actor?.user_id){version.current++;lastIdentity='';setEnvelope(null);return;}
+      // Focus, visibility and resume can fire together on a phone. Only this
+      // informational notice is throttled. Payroll reads still force a refresh.
+      if(lastIdentity===key && performance.now()<nextRefresh)return;
+      const generation=++version.current;
       try{
-        const data=await fetchMealPolicy({force:true});
+        const data=await fetchMealPolicy();
         if(!alive||generation!==version.current||key!==actorKey(getActor()))return;
+        lastIdentity=key;
+        nextRefresh=performance.now()+Math.min(15*60*1000, data.nextActivationAt ? Math.max(0,Date.parse(data.nextActivationAt)-Date.parse(data.serverNow)) : Infinity);
         setEnvelope({...data,identity:key});setError('');
         const nextStateKey=`${key}:${data.businessDate}:${data.dailyMealsAllowed}`;
         if(stateKey.current && stateKey.current!==nextStateKey) window.dispatchEvent(new CustomEvent('tepiha:meal-policy-updated'));
@@ -41,7 +48,7 @@ export default function MealPolicyNotice(){
         if(alive&&generation===version.current)setEnvelope(null);
       }
     };
-    const changed=()=>{setEnvelope(null);setError('');setBusy(false);void refresh();};
+    const changed=()=>{lastIdentity='';version.current++;clearTimeout(timer);setEnvelope(null);setError('');setBusy(false);void refresh();};
     void refresh();
     const events=['focus','pageshow','online','tepiha:root-resume'];
     events.forEach(event=>window.addEventListener(event,refresh));

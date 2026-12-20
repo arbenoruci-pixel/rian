@@ -12,11 +12,18 @@ export function pickEnv(...keys) {
   return '';
 }
 
-export function createAdminClientOrThrow() {
+export function createAdminClientOrThrow(options) {
   const url = pickEnv('SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL', 'VITE_SUPABASE_URL', 'VITE_NEXT_PUBLIC_SUPABASE_URL');
   const serviceKey = pickEnv('SUPABASE_SERVICE_ROLE_KEY', 'SERVICE_ROLE', 'SUPABASE_SERVICE_ROLE');
   if (!url || !serviceKey) throw new Error('SERVER_NOT_CONFIGURED');
-  return createClient(url, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
+  const config = { auth: { persistSession: false, autoRefreshToken: false } };
+  if (options?.deadline instanceof AbortSignal) {
+    const deadline = options.deadline;
+    config.global = { fetch: (url, init = {}) => fetch(url, {
+      ...init, signal: init.signal ? AbortSignal.any([deadline, init.signal]) : deadline,
+    }) };
+  }
+  return createClient(url, serviceKey, config);
 }
 
 export function apiOk(res, payload = {}, status = 200) {

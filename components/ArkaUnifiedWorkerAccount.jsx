@@ -193,7 +193,7 @@ export default function ArkaUnifiedWorkerAccount({ actor, targetPin, title = '',
         </div>
         <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
           <ProfilePill enabled={profile?.salary_enabled === true}>RROGË {profile?.salary_enabled ? euro(profile?.salary_amount) : 'JO'}</ProfilePill>
-          <ProfilePill enabled={profile?.meal_enabled === true}>USHQIM {profile?.meal_enabled ? euro(profile?.meal_amount) : 'JO'}</ProfilePill>
+          {profile?.meal_enabled && n(profile.meal_amount) > 0 ? <ProfilePill enabled={true}>USHQIM MUJOR {euro(profile.meal_amount)}</ProfilePill> : null}
           <ProfilePill enabled={profile?.transport_bonus_enabled === true}>SHTESË MUJORE TRANSPORTI {profile?.transport_bonus_enabled ? euro(profile?.transport_bonus_amount) : 'JO'}</ProfilePill>
           <ProfilePill enabled={profile?.commission_enabled === true}>KOMISION {profile?.commission_enabled ? `${n(profile?.commission_rate_m2).toFixed(2)}€/m²` : 'JO'}</ProfilePill>
           <ProfilePill enabled={profile?.ready_bonus_enabled === true}>BONUS BAZE {profile?.ready_bonus_enabled ? 'PO' : 'JO'}</ProfilePill>
@@ -208,7 +208,7 @@ export default function ArkaUnifiedWorkerAccount({ actor, targetPin, title = '',
         <div style={{ fontSize:16, fontWeight:1000 }}>CASH PARA ZBRITJEVE</div>
         <div style={{ fontSize:44, lineHeight:1, fontWeight:1000, color:'#dcfce7' }}>{euro(cash?.open_due_to_base)}</div>
         <div style={{ color:c.muted, fontSize:11, fontWeight:800 }}>
-          {showCommission ? 'KOMISIONI ËSHTË NDARË. TE DORËZO SHIHEN USHQIMI, BONUSI DHE NETOJA PËR DISPATCH.' : 'TE DORËZO SHIHEN BONUSI QË MBAHET DHE SHUMA FINALE PËR DISPATCH.'}
+          {showCommission ? 'KOMISIONI ËSHTË NDARË. TE DORËZO SHIHEN BONUSI DHE NETOJA PËR DISPATCH.' : 'TE DORËZO SHIHEN BONUSI QË MBAHET DHE SHUMA FINALE PËR DISPATCH.'}
         </div>
         <ArkaCashHandoffAction actorPin={actorPin} targetPin={cleanTargetPin} amount={cash?.open_due_to_base} onHandoff={onHandoff} busy={handoffBusy} blocked={handoffBlocked} label="DORËZO / SHIKO LLOGARITJEN" />
       </Card>
@@ -250,7 +250,7 @@ export default function ArkaUnifiedWorkerAccount({ actor, targetPin, title = '',
         <div style={{ fontSize:14, fontWeight:1000 }}>RROGA E KËTIJ MUAJI</div>
         <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fit,minmax(135px,1fr))', gap:8 }}>
           <Metric label="RROGA" value={euro(payroll?.salary)} tone="blue" />
-          <Metric label="USHQIM / BONUS" value={euro(payroll?.meal_bonus)} tone="green" />
+          {n(payroll?.meal_bonus) > 0 ? <Metric label="USHQIM MUJOR" value={euro(payroll.meal_bonus)} tone="green" /> : null}
           <Metric label="SHTESË MUJORE TRANSPORTI" value={euro(payroll?.transport_bonus)} tone="green" />
           {showCommission ? <Metric label="KOMISION I MBAJTUR KËTË MUAJ" value={euro(payroll?.commission_retained_month)} tone="yellow" /> : null}
           <Metric label="AVANSE AKTIVE" value={euro(advances?.active_total)} tone="red" />

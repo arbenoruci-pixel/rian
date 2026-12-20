@@ -175,9 +175,9 @@ pass('actual patched profile, finance snapshot and server monthly preview agree 
 
 const actor={id:ids.first,pin:pins.first,role:'PUNTOR',is_active:true};
 const preview=await loadWorkerHandoffPreview({actor,date:'2026-12-01',getCurrentActor:()=>actor,readFinance:async()=>({worker:actor,profile:{salary_enabled:true,meal_enabled:true,commission_enabled:false,transport_bonus_enabled:false,ready_bonus_enabled:false,cash_mode:'FULL_CASH'},cash:{rows:[{id:'fixture-cash'}],open_gross:100,open_due_to_base:100,open_commission:0}}),readBonuses:async()=>[],readMeals:async()=>[{id:'fixture-old-meal',amount:3,created_at:'2026-11-30T10:00:00Z'}],readMealCoverage:async()=>[],readMealPolicy:async()=>active});
-assert.equal(preview.unsettledMealDeduct,3);assert.equal(preview.mealPolicy.dailyMealsAllowed,false);assert.equal(preview.straightSalaryOnly,false);
+assert.equal(preview.unsettledMealDeduct,0);assert.equal(preview.mealPolicy.dailyMealsAllowed,false);assert.equal(preview.straightSalaryOnly,true);
 await assert.rejects(()=>loadWorkerHandoffPreview({actor,date:'2026-12-01',getCurrentActor:()=>actor,readFinance:async()=>preview.finance,readBonuses:async()=>[],readMeals:async()=>[],readMealCoverage:async()=>[],readMealPolicy:async()=>{throw new Error('offline fixture');}}),/offline fixture/);
-pass('December handoff retains a prior-day unsettled meal once and fails closed when its authoritative policy cannot load');
+pass('December handoff excludes prior daily meals and fails closed when its authoritative policy cannot load');
 
 const pendingRows=[
   {id:901,created_by_pin:pins.first,type:'BASE',status:'PENDING_DISPATCH_APPROVAL',amount:75,created_at:'2026-12-02T10:00:00Z'},

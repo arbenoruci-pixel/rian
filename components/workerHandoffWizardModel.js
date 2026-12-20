@@ -1,5 +1,5 @@
 // WORKER_HANDOFF_WIZARD_V1: display helpers; financial totals come from the server.
-export const HANDOFF_STEPS = ['Klientët', 'Bonuset', 'Ushqimi / shpenzimet', 'Paratë në dorë', 'Konfirmimi'];
+export const HANDOFF_STEPS = ['Klientët', 'Bonuset', 'Shpenzimet', 'Paratë në dorë', 'Konfirmimi'];
 export const EXPENSE_CATEGORIES = { FOOD:'Ushqim', FUEL:'Karburant', SUPPLIES:'Materiale', OTHER:'Tjetër' };
 export const FUNDING_SOURCES = { WORKER_COLLECTIONS:'Nga paratë e klientëve', DISPATCH_DRAWER:'Nga arka e dispatch-it', OWN_MONEY:'Nga paratë e mia personale' };
 export function handoffExpenseDescription(value) {

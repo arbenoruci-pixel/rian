@@ -2,7 +2,7 @@ import { apiFail, apiOk, createAdminClientOrThrow, readBody } from './_helpers.j
 import { authenticateWorkerBonusActor, WorkerBonusAccountError } from '../lib/workerBonusAccountServer.js';
 import { handleMealPolicy, MealPolicyError } from '../lib/mealPolicyServer.js';
 
-export const config = { maxDuration:15 };
+export const config = { maxDuration:25 };
 export function createMealPolicyHandler({ createClient=createAdminClientOrThrow, authenticate=authenticateWorkerBonusActor, action=handleMealPolicy } = {}) {
   return async (req,res) => {
     res.setHeader('cache-control','private, no-store, max-age=0, must-revalidate');
@@ -21,7 +21,11 @@ export function createMealPolicyHandler({ createClient=createAdminClientOrThrow,
       const cookie=String(req.headers?.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('tepiha_device_id='));
       let deviceId='';try{deviceId=decodeURIComponent(cookie?.slice('tepiha_device_id='.length)||'');}catch{}
       if(!deviceId)return apiFail(res,'AUTH_REQUIRED',401);
-      const supabase=createClient();
+      // Bound the entire read including session lookups. Leave time for a
+      // controlled error response even on a slow database connection.
+      const readOnly=!body.action || body.action==='read';
+      const deadline=AbortSignal.timeout(readOnly ? 18000 : 22000);
+      const supabase=createClient({deadline});
       const actor=await authenticate(supabase,deviceId);
       return apiOk(res,await action(body,{supabase,actor}));
     }catch(error){

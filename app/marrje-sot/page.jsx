@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from '@/lib/routerCompat.jsx';
+import { useRouter, useSearchParams } from '@/lib/routerCompat.jsx';
 import { supabase } from '@/lib/supabaseClient';
 import { getAllOrdersLocal, saveOrdersLocal } from '@/lib/offlineStore';
 import useRouteAlive from '@/lib/routeAlive';
@@ -12,6 +12,7 @@ const DAY_QUERY_LIMIT = 220;
 const TRANSPORT_QUERY_LIMIT = 360;
 const PICKUP_EVENT_NAME = 'tepiha:pickup-committed';
 const DB_TIMEOUT_MS = 4200;
+const BASE_COLUMNS = 'id, code, status, client_name, client_phone, pieces, m2_total, price_total, data, created_at, updated_at, delivered_at, picked_up_at';
 
 function withTimeout(promise, ms = DB_TIMEOUT_MS, label = 'db_timeout') {
   let timer = null;
@@ -29,8 +30,7 @@ function withTimeout(promise, ms = DB_TIMEOUT_MS, label = 'db_timeout') {
   });
 }
 
-function todayKey() {
-  const d = new Date();
+function todayKey(d = new Date()) {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
   const day = String(d.getDate()).padStart(2, '0');
@@ -340,14 +340,56 @@ function mapEventRow(detail) {
   return base;
 }
 
+function deliveryTarget(params) {
+  if (params.get('exact') !== '1' && !params.has('openId') && !params.has('openCode')) return null;
+  const rawId = (params.get('openId') || '').trim();
+  const rawCode = (params.get('openCode') || params.get('q') || '').trim().replace(/^#/, '');
+  const id = /^\d+$/.test(rawId) ? rawId.replace(/^0+/, '') : '';
+  const code = /^\d+$/.test(rawCode) ? normalizeCode(rawCode) : '';
+  if ((rawId && !id) || (rawCode && !code) || (!id && !code)) return { invalid: true };
+  return { id, code };
+}
+
+// One BASE client can have several deliveries. When the link has a visit ID,
+// never replace that visit with another delivery for the same client.
+function selectDelivery(rows, target) {
+  let found = null;
+  for (const row of rows || []) {
+    if ((row.table || row._table || 'orders') !== 'orders') continue;
+    const item = mapDbRow(row, 'base');
+    if (!item.id || (target.id && target.id !== item.id) || (target.code && target.code !== item.code)) continue;
+    if (!['dorzim', 'marrje'].includes(item.status) || !item.eventTs) continue;
+    if (!found || item.eventTs > found.eventTs) found = item;
+  }
+  return found;
+}
+
+async function fetchDelivery(target, online) {
+  if (target.invalid) return { error: 'Kodi i dorëzimit nuk është i vlefshëm.' };
+  if (online) {
+    try {
+      const query = supabase.from('orders').select(BASE_COLUMNS).in('status', ['dorzim', 'marrje']);
+      const request = target.id
+        ? query.eq('id', target.id).limit(1)
+        : query.eq('code', target.code).order('id', { ascending: false }).limit(DAY_QUERY_LIMIT);
+      const { data, error } = await withTimeout(request);
+      if (error) throw error;
+      const row = selectDelivery(data, target);
+      return row ? { row } : { error: 'Nuk u gjet dorëzimi i zgjedhur.' };
+    } catch { /* Use a matching local delivery only when the server could not answer. */ }
+  }
+  const cached = await withTimeout(getAllOrdersLocal(), 1200).catch(() => []);
+  const row = selectDelivery(cached, target);
+  return { row, error: row ? 'Po shfaqet kopja lokale e dorëzimit.' : 'Dorëzimi nuk u ngarkua. Provo përsëri.' };
+}
+
 async function fetchBaseRowsForDate(dateKey) {
   const startIso = startOfLocalDay(dateKey).toISOString();
   const endIso = endOfLocalDay(dateKey).toISOString();
-  const select = 'id, code, status, client_name, client_phone, pieces, m2_total, price_total, data, created_at, updated_at, delivered_at, picked_up_at';
 
   const { data, error } = await supabase
     .from('orders')
-    .select(select)
+    .select(BASE_COLUMNS)
     .in('status', ['dorzim', 'marrje'])
     .or(`and(delivered_at.gte.${startIso},delivered_at.lt.${endIso}),and(picked_up_at.gte.${startIso},picked_up_at.lt.${endIso})`)
     .order('updated_at', { ascending: false })
@@ -571,8 +613,12 @@ function MarrjeSotList({ online, loading, error, filtered }) {
 
 export default function MarrjeSotPage() {
   const router = useRouter();
+  const params = useSearchParams();
+  const target = useMemo(() => deliveryTarget(params), [params]);
   useRouteAlive('marrje_sot_page');
-  const [hydrated, setHydrated] = useState(false);
+  const [mounted, setMounted] = useState(false);
+  const hydrated = mounted && !target;
+  const [retry, setRetry] = useState(0);
   const [dateKey, setDateKey] = useState('');
   const [rows, setRows] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -589,10 +635,59 @@ export default function MarrjeSotPage() {
   useEffect(() => {
     const next = todayKey();
     latestDateRef.current = next;
-    setHydrated(true);
+    setMounted(true);
     setDateKey(next);
     setOnline(typeof navigator === 'undefined' ? true : navigator.onLine);
   }, []);
+
+  // Read the selected visit independently of the day list and its row limit.
+  // Cancel stale results when switching visits, editing the filter or leaving.
+  useEffect(() => {
+    if (!target) return;
+    latestDateRef.current = '';
+    let active = true;
+    const reload = () => setRetry((n) => n + 1);
+    const onlineNow = navigator.onLine !== false;
+    setOnline(onlineNow);
+    setLoading(true);
+    setError('');
+    setRows([]);
+    setDateKey('');
+    setSearch(target.code || '');
+    fetchDelivery(target, onlineNow)
+      .catch(() => ({ error: 'Dorëzimi nuk u ngarkua. Provo përsëri.' }))
+      .then(({ row, error }) => {
+        if (!active) return;
+        if (row) {
+          setDateKey(todayKey(new Date(row.eventTs)));
+          setSearch(row.code);
+          setRows([row]);
+        }
+        setError(error || '');
+        setLoading(false);
+      });
+    window.addEventListener('online', reload);
+    window.addEventListener('offline', reload);
+    return () => {
+      active = false;
+      window.removeEventListener('online', reload);
+      window.removeEventListener('offline', reload);
+    };
+  }, [target, retry]);
+
+  function browseDay(date, query = '') {
+    const next = date || todayKey();
+    if (target || next !== dateKey) {
+      setRows([]);
+      setLoading(true);
+      setError('');
+    }
+    setDateKey(next);
+    if (target) {
+      setSearch(query);
+      router.replace('/marrje-sot');
+    }
+  }
 
   const load = useCallback(async (targetDate, options = {}) => {
     const dateToLoad = String(targetDate || latestDateRef.current || todayKey());
@@ -720,7 +815,7 @@ export default function MarrjeSotPage() {
   }, [dateKey, hydrated, load]);
 
   useEffect(() => {
-    if (!hydrated || !dateKey) return undefined;
+    if (!mounted || (!dateKey && !target)) return undefined;
     if (loading) return undefined;
     if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return undefined;
     const timer = setTimeout(() => {
@@ -747,7 +842,7 @@ export default function MarrjeSotPage() {
       } catch {}
     }, 0);
     return () => clearTimeout(timer);
-  }, [dateKey, hydrated, loading, rows.length, error]);
+  }, [dateKey, mounted, target, loading, rows.length, error]);
 
   useEffect(() => {
     if (!hydrated || !dateKey || !loading) return undefined;
@@ -899,7 +994,7 @@ export default function MarrjeSotPage() {
     );
   }, [filtered]);
 
-  const selectedLabel = dateKey === todayKey()
+  const selectedLabel = !dateKey ? 'Dorëzimi' : dateKey === todayKey()
     ? 'Sot'
     : (dateKey === shiftDateKey(todayKey(), -1) ? 'Dje' : formatDateHuman(dateKey));
 
@@ -928,7 +1023,7 @@ export default function MarrjeSotPage() {
               <input
                 type="date"
                 value={dateKey}
-                onChange={(e) => setDateKey(e.target.value || todayKey())}
+                onChange={(e) => browseDay(e.target.value)}
                 style={inputStyle}
               />
             </label>
@@ -937,16 +1032,17 @@ export default function MarrjeSotPage() {
               <input
                 type="text"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => target ? browseDay(dateKey, e.target.value) : setSearch(e.target.value)}
                 placeholder="Kod / emër / tel"
                 style={inputStyle}
               />
             </label>
           </div>
           <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
-            <button type="button" onClick={() => setDateKey(todayKey())} style={{ ...chipStyle, padding: '8px 11px', cursor: 'pointer', ...(dateKey === todayKey() ? sourceStyle.base : {}) }}>SOT</button>
-            <button type="button" onClick={() => setDateKey(shiftDateKey(todayKey(), -1))} style={{ ...chipStyle, padding: '8px 11px', cursor: 'pointer', ...(dateKey === shiftDateKey(todayKey(), -1) ? sourceStyle.base : {}) }}>DJE</button>
-            <button type="button" onClick={() => void load(dateKey, { keepRows: true })} style={{ ...chipStyle, padding: '8px 11px', cursor: 'pointer' }}>RIFRESKO</button>
+            {target && <button type="button" onClick={() => browseDay(dateKey)} style={{ ...chipStyle, padding: '8px 11px', cursor: 'pointer' }}>HIQ FILTRIN</button>}
+            <button type="button" onClick={() => browseDay(todayKey())} style={{ ...chipStyle, padding: '8px 11px', cursor: 'pointer', ...(dateKey === todayKey() ? sourceStyle.base : {}) }}>SOT</button>
+            <button type="button" onClick={() => browseDay(shiftDateKey(todayKey(), -1))} style={{ ...chipStyle, padding: '8px 11px', cursor: 'pointer', ...(dateKey === shiftDateKey(todayKey(), -1) ? sourceStyle.base : {}) }}>DJE</button>
+            <button type="button" onClick={() => target ? setRetry((n) => n + 1) : void load(dateKey, { keepRows: true })} style={{ ...chipStyle, padding: '8px 11px', cursor: 'pointer' }}>RIFRESKO</button>
             {!online ? <span style={{ ...chipStyle, borderColor: 'rgba(248,113,113,.40)', color: '#fecaca' }}>OFFLINE</span> : null}
           </div>
         </div>
@@ -959,7 +1055,7 @@ export default function MarrjeSotPage() {
         <div style={cardStyle}><div style={{ fontSize: 11, opacity: 0.72, fontWeight: 900 }}>BAZË / TRANSPORT</div><div style={{ fontSize: 16, fontWeight: 1000 }}>{summary.base} / {summary.transport}</div></div>
       </div>
 
-      {error ? <div style={{ ...cardStyle, marginBottom: 10, borderColor: 'rgba(251,191,36,.30)', color: '#fde68a', fontSize: 12, fontWeight: 900 }}>{error}</div> : null}
+      {error && (!target || filtered.length > 0 || !online) ? <div style={{ ...cardStyle, marginBottom: 10, borderColor: 'rgba(251,191,36,.30)', color: '#fde68a', fontSize: 12, fontWeight: 900 }}>{error}</div> : null}
 
       <MarrjeSotList online={online} loading={loading} error={error} filtered={filtered} />
     </div>

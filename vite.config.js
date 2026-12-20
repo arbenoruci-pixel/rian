@@ -21,15 +21,9 @@ export default defineConfig({
       filename: 'vite-sw.js',
       registerType: 'prompt',
       injectRegister: null,
-      includeAssets: [
-        'favicon.ico',
-        'apple-touch-icon.png',
-        'icon-192.png',
-        'icon-512.png',
-        'offline.html',
-        'manifest.json',
-        'manifest.webmanifest',
-      ],
+      // The plugin adds its generated webmanifest. Match public files only
+      // from the completed build so each URL has one revision.
+      includeManifestIcons: false,
       manifest: {
         id: '/',
         name: 'TEPIHA',
@@ -56,8 +50,8 @@ export default defineConfig({
         ],
       },
       workbox: {
-        importScripts: ['/sw-navigation-diag.js?v=3514', '/transport-push-sw.js?v=1'],
-        globPatterns: ['**/*.{js,css,ico,png,svg,webp,webmanifest,json,woff2}'],
+        importScripts: ['/sw-navigation-diag.js?v=3515', '/transport-push-sw.js?v=1'],
+        globPatterns: ['index.html', 'offline.html', '**/*.{js,css,ico,png,svg,webp,json,woff2}'],
         maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
         cleanupOutdatedCaches: false,
         clientsClaim: true,

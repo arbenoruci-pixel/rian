@@ -395,10 +395,12 @@ for(const carry of [0,3]) {
   const optionsSeen=[];const settings={daily:false,bonus:5,carry};
   const month=await openWizard({api:{pending:()=>null,preview:async options=>{optionsSeen.push(clone(options));return quote(options,settings);},submit:async payload=>reply(payload,settings)}});
   await month.click('VAZHDO');await month.click('VAZHDO');
-  assert.equal(month.button('E kam paguar vetë'),undefined);assert.match(month.text(),/pjesë e rrogës mujore/);
+  assert.equal(month.button('E kam paguar vetë'),undefined);assert.doesNotMatch(month.text(),/Ushqimi për sot|E ka paguar një punëtor tjetër|Nuk kam marrë ushqim sot/);
+  if(carry)assert.match(month.text(),/Ushqim i regjistruar për t’u zbritur/);
+  else assert.doesNotMatch(month.text(),/Ushqim i regjistruar për t’u zbritur/);
   await month.click('+ Shto shpenzim');
   assert.deepEqual([...month.field('Lloji i shpenzimit').options].map(option => option.value), ['FUEL','SUPPLIES','OTHER']);
-  assert.match(month.text(), /Ushqimi i ri është pjesë e rrogës mujore/);
+  assert.doesNotMatch(month.text(), /Ushqimi për sot|Kush e ka paguar ushqimin/);
   await month.click('Anulo'); await month.click('Zgjedhe këtë shpenzim');
   assert.ok([...month.field('Lloji i shpenzimit').options].some(option => option.value === 'FOOD'));
   assert.equal(month.field('Data e shpenzimit').value, '2026-11-21'); assert.equal(month.field('Data e shpenzimit').readOnly, true);
