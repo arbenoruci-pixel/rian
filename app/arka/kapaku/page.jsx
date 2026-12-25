@@ -503,7 +503,7 @@ function KapakuPage() {
           </div>
           {canManageKapaku ? (
             <div style={styles.actionBtnWrap}>
-              <button className="arkaPrimaryBtn" type="button" disabled={!financeReady || submitting} onClick={() => openBudgetAction("REMOVE_BUDGET")}>SHPENZIM • HEK NGA BUXHETI</button>
+              <button className="arkaPrimaryBtn" type="button" disabled={!financeReady || submitting} onClick={() => openBudgetAction("REMOVE_BUDGET")}>HEK NGA BUXHETI</button>
               <button className="arkaTopBtn" type="button" disabled={!financeReady || submitting} onClick={() => openBudgetAction("ADD_BUDGET")}>SHTO BUXHET</button>
               <details style={{ width: "100%", textAlign: "right" }}>
                 <summary style={{ cursor: "pointer", fontSize: 12, padding: "8px 0" }}>Korrigjim i veçantë i bilancit</summary>
@@ -702,7 +702,7 @@ function KapakuPage() {
                   style={styles.input}
                   value={form.reason}
                   onChange={(e) => updateForm("reason", e.target.value)}
-                  placeholder={actionMode === "REMOVE_BUDGET" ? "P.sh. najllon, naftë, rrogë" : "Shkruaj arsyen"}
+                  placeholder="Shkruaj arsyen e rregullimit"
                 />
               </label>
 
@@ -761,7 +761,7 @@ function KapakuPage() {
               disabled={submitting || !financeReady || !validAction || !String(form.reason || "").trim()}
               style={{ width: "100%", marginTop: 14 }}
             >
-              {submitting ? "DUKE KONFIRMUAR..." : actionMode === "ADD_BUDGET" ? "KONFIRMO SHTIMIN" : actionMode === "REMOVE_BUDGET" ? `ZBRIT ${money(formAmount)} NGA BUXHETI` : "KONFIRMO BILANCIN E RI"}
+              {submitting ? "DUKE KONFIRMUAR..." : actionMode === "ADD_BUDGET" ? "KONFIRMO SHTIMIN" : actionMode === "REMOVE_BUDGET" ? "KONFIRMO HEQJEN" : "KONFIRMO BILANCIN E RI"}
             </button>
           </div>
         </div>
