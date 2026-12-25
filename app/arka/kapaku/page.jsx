@@ -34,8 +34,9 @@ function upper(value) {
 
 function parseMoneyInput(value) {
   const raw = String(value ?? "").trim().replace(/\s/g, "").replace(",", ".");
+  if (!raw || !/^[+-]?(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(raw)) return null;
   const parsed = Number(raw);
-  return Number.isFinite(parsed) ? parsed : 0;
+  return Number.isFinite(parsed) ? parsed : null;
 }
 
 function isKapakuManager(actor) {
@@ -69,8 +70,8 @@ function ownerEntryTypeLabel(value) {
 
 function actionTitle(mode) {
   if (mode === "ADD_BUDGET") return "SHTO BUXHET";
-  if (mode === "REMOVE_BUDGET") return "HEK NGA BUXHETI";
-  if (mode === "ALIGN_BALANCE") return "RREGULLO CASH-IN REAL";
+  if (mode === "REMOVE_BUDGET") return "SHPENZIM — HEK NGA BUXHETI";
+  if (mode === "ALIGN_BALANCE") return "KORRIGJO BILANCIN E NUMËRUAR";
   return "RREGULLIM BUXHETI";
 }
 
@@ -218,7 +219,7 @@ function KapakuPage() {
   const [loading, setLoading] = useState(true);
   const [actor, setActor] = useState(null);
   const [actionMode, setActionMode] = useState(null);
-  const [form, setForm] = useState({ amount: "", targetBalance: "", reason: "", note: "" });
+  const [form, setForm] = useState({ amount: "", targetBalance: "", reason: "", note: "", alignConfirmed: false });
   const [submitting, setSubmitting] = useState(false);
   const [actionError, setActionError] = useState("");
   const [actionMessage, setActionMessage] = useState("");
@@ -367,19 +368,24 @@ function KapakuPage() {
   const verifiedMoney = value => financeReady ? money(value) : "—";
   const formAmount = parseMoneyInput(form.amount);
   const formTargetBalance = parseMoneyInput(form.targetBalance);
+  const validAmount = formAmount !== null && formAmount > 0;
+  const validTarget = formTargetBalance !== null && formTargetBalance >= 0;
   const previewAfter = actionMode === "ADD_BUDGET"
     ? +(computed.companyCash + formAmount).toFixed(2)
     : actionMode === "REMOVE_BUDGET"
       ? +(computed.companyCash - formAmount).toFixed(2)
       : actionMode === "ALIGN_BALANCE"
-        ? +formTargetBalance.toFixed(2)
+        ? (validTarget ? +formTargetBalance.toFixed(2) : computed.companyCash)
         : computed.companyCash;
   const previewDelta = +(previewAfter - computed.companyCash).toFixed(2);
+  const validAction = actionMode === "ALIGN_BALANCE"
+    ? validTarget && form.alignConfirmed
+    : validAmount && (actionMode !== "REMOVE_BUDGET" || previewAfter >= 0);
 
   function openBudgetAction(mode) {
     if (!financeReady) { setActionError("Prit verifikimin e arkës, rrogave dhe dorëzimeve përpara rregullimit."); return; }
     setActionMode(mode);
-    setForm({ amount: "", targetBalance: "", reason: "", note: "" });
+    setForm({ amount: "", targetBalance: "", reason: "", note: "", alignConfirmed: false });
     setActionError("");
     setActionMessage("");
   }
@@ -391,7 +397,7 @@ function KapakuPage() {
   }
 
   function updateForm(key, value) {
-    setForm((prev) => ({ ...prev, [key]: value }));
+    setForm((prev) => ({ ...prev, [key]: value, ...(key === "alignConfirmed" ? {} : { alignConfirmed: false }) }));
     setActionError("");
   }
 
@@ -418,12 +424,16 @@ function KapakuPage() {
       setActionError("Shkruaj arsyen e rregullimit.");
       return;
     }
-    if ((actionMode === "ADD_BUDGET" || actionMode === "REMOVE_BUDGET") && formAmount <= 0) {
+    if ((actionMode === "ADD_BUDGET" || actionMode === "REMOVE_BUDGET") && !validAmount) {
       setActionError("Shuma duhet të jetë më e madhe se 0.");
       return;
     }
-    if (actionMode === "ALIGN_BALANCE" && formTargetBalance < 0) {
-      setActionError("Cash real i numëruar nuk mund të jetë negativ.");
+    if (actionMode === "REMOVE_BUDGET" && previewAfter < 0) {
+      setActionError("Shpenzimi tejkalon buxhetin aktual.");
+      return;
+    }
+    if (actionMode === "ALIGN_BALANCE" && (!validTarget || !form.alignConfirmed)) {
+      setActionError("Shkruaj bilancin e plotë të numëruar dhe konfirmo korrigjimin.");
       return;
     }
 
@@ -448,7 +458,7 @@ function KapakuPage() {
       });
       if (error) throw error;
       setActionMode(null);
-      setActionMessage("Buxheti u përditësua.");
+      setActionMessage(actionMode === "REMOVE_BUDGET" ? `Shpenzimi ${money(formAmount)} u zbrit nga buxheti.` : "Buxheti u përditësua.");
       await reload();
     } catch (error) {
       setActionError(compactError(error) || "Buxheti nuk u përditësua.");
@@ -493,9 +503,12 @@ function KapakuPage() {
           </div>
           {canManageKapaku ? (
             <div style={styles.actionBtnWrap}>
+              <button className="arkaPrimaryBtn" type="button" disabled={!financeReady || submitting} onClick={() => openBudgetAction("REMOVE_BUDGET")}>SHPENZIM • HEK NGA BUXHETI</button>
               <button className="arkaTopBtn" type="button" disabled={!financeReady || submitting} onClick={() => openBudgetAction("ADD_BUDGET")}>SHTO BUXHET</button>
-              <button className="arkaTopBtn" type="button" disabled={!financeReady || submitting} onClick={() => openBudgetAction("REMOVE_BUDGET")}>HEK NGA BUXHETI</button>
-              <button className="arkaTopBtn" type="button" disabled={!financeReady || submitting} onClick={() => openBudgetAction("ALIGN_BALANCE")}>RREGULLO CASH-IN REAL</button>
+              <details style={{ width: "100%", textAlign: "right" }}>
+                <summary style={{ cursor: "pointer", fontSize: 12, padding: "8px 0" }}>Korrigjim i veçantë i bilancit</summary>
+                <button className="arkaTopBtn" type="button" disabled={!financeReady || submitting} onClick={() => openBudgetAction("ALIGN_BALANCE")}>KORRIGJO BILANCIN E NUMËRUAR</button>
+              </details>
             </div>
           ) : null}
         </div>
@@ -653,7 +666,7 @@ function KapakuPage() {
             <div className="arkaSectionHeadCompact">
               <div>
                 <div className="arkaSectionTitle">{actionTitle(actionMode)}</div>
-                <div className="arkaSectionSub">Veprimi kalon vetëm përmes RPC të audituar.</div>
+                <div className="arkaSectionSub">{actionMode === "REMOVE_BUDGET" ? "Shuma që jepet zbritet nga buxheti aktual." : actionMode === "ADD_BUDGET" ? "Shuma që pranohet i shtohet buxhetit aktual." : "Vetëm për korrigjim pas numërimit të krejt cash-it."}</div>
               </div>
               <button className="arkaTopBtn" type="button" onClick={closeBudgetAction} disabled={submitting}>MBYLL</button>
             </div>
@@ -661,7 +674,7 @@ function KapakuPage() {
             <div style={styles.formGrid}>
               {actionMode === "ALIGN_BALANCE" ? (
                 <label style={styles.fieldLabel}>
-                  <span>SHUMA REALE E NUMËRUAR</span>
+                  <span>BILANCI I PLOTË I NUMËRUAR (€)</span>
                   <input
                     style={styles.input}
                     inputMode="decimal"
@@ -672,7 +685,7 @@ function KapakuPage() {
                 </label>
               ) : (
                 <label style={styles.fieldLabel}>
-                  <span>SHUMA</span>
+                  <span>{actionMode === "REMOVE_BUDGET" ? "SHUMA E SHPENZIMIT (€)" : "SHUMA E HYRJES (€)"}</span>
                   <input
                     style={styles.input}
                     inputMode="decimal"
@@ -689,7 +702,7 @@ function KapakuPage() {
                   style={styles.input}
                   value={form.reason}
                   onChange={(e) => updateForm("reason", e.target.value)}
-                  placeholder="Shkruaj arsyen e rregullimit"
+                  placeholder={actionMode === "REMOVE_BUDGET" ? "P.sh. najllon, naftë, rrogë" : "Shkruaj arsyen"}
                 />
               </label>
 
@@ -715,19 +728,29 @@ function KapakuPage() {
               {actionMode === "REMOVE_BUDGET" ? (
                 <>
                   <RowLine label="Buxheti aktual" value={verifiedMoney(computed.companyCash)} />
-                  <RowLine label="Hiqet" value={money(formAmount)} />
+                  <RowLine label="Shpenzimi që zbritet" value={validAmount ? signedMoney(-formAmount) : "—"} tone="bad" />
                   <RowLine label="Buxheti pas ndryshimit" value={money(previewAfter)} strong tone={previewAfter < 0 ? "bad" : "ok"} />
                 </>
               ) : null}
               {actionMode === "ALIGN_BALANCE" ? (
                 <>
                   <RowLine label="Buxheti në sistem" value={verifiedMoney(computed.companyCash)} />
-                  <RowLine label="Cash real i numëruar" value={money(formTargetBalance)} />
-                  <RowLine label="Diferenca" value={signedMoney(previewDelta)} tone={previewDelta >= 0 ? "ok" : "bad"} />
-                  <RowLine label="Buxheti pas align" value={money(previewAfter)} strong />
+                  <RowLine label="Bilanci real i numëruar" value={validTarget ? money(formTargetBalance) : "—"} />
+                  <RowLine label="Diferenca" value={validTarget ? signedMoney(previewDelta) : "—"} tone={previewDelta >= 0 ? "ok" : "bad"} />
+                  <RowLine label="Buxheti i ri i plotë" value={validTarget ? money(previewAfter) : "—"} strong />
                 </>
               ) : null}
             </div>
+
+            {actionMode === "ALIGN_BALANCE" ? (
+              <div style={styles.blockedBox}>
+                Kujdes: ky veprim e zëvendëson bilancin e plotë. Për shpenzime përdor “HEK NGA BUXHETI”.
+                <label style={{ display: "flex", gap: 10, alignItems: "flex-start", marginTop: 10, cursor: "pointer" }}>
+                  <input type="checkbox" checked={form.alignConfirmed} disabled={!validTarget || submitting} onChange={(e) => updateForm("alignConfirmed", e.target.checked)} />
+                  <span>Konfirmoj se kam numëruar krejt cash-in dhe dua bilancin e ri {validTarget ? money(formTargetBalance) : "—"}.</span>
+                </label>
+              </div>
+            ) : null}
 
             {actionError ? <div style={styles.errorBox}>{actionError}</div> : null}
 
@@ -735,10 +758,10 @@ function KapakuPage() {
               className="arkaPrimaryBtn"
               type="button"
               onClick={confirmBudgetAction}
-              disabled={submitting || !financeReady}
+              disabled={submitting || !financeReady || !validAction || !String(form.reason || "").trim()}
               style={{ width: "100%", marginTop: 14 }}
             >
-              {submitting ? "DUKE KONFIRMUAR..." : actionMode === "ADD_BUDGET" ? "KONFIRMO SHTIMIN" : actionMode === "REMOVE_BUDGET" ? "KONFIRMO HEQJEN" : "KONFIRMO ALIGN"}
+              {submitting ? "DUKE KONFIRMUAR..." : actionMode === "ADD_BUDGET" ? "KONFIRMO SHTIMIN" : actionMode === "REMOVE_BUDGET" ? `ZBRIT ${money(formAmount)} NGA BUXHETI` : "KONFIRMO BILANCIN E RI"}
             </button>
           </div>
         </div>
